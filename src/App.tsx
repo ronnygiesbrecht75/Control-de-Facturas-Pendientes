@@ -36,6 +36,7 @@ import {
   removeAllInvoicesFromCloud,
   subscribeClients,
   syncClientToCloud,
+  syncAllClientsBatch,
   removeClientFromCloud,
   removeAllClientsFromCloud,
   subscribeSettings,
@@ -92,7 +93,7 @@ import {
   User
 } from 'lucide-react';
 
-// Helper to guarantee every client has an automatic sequential integer code starting from 1
+// Helper to guarantee every client has an automatic sequential integer code starting from 1, sorted numerically (1, 2, 3, 4...)
 const normalizeClientsWithCodes = (rawList: Client[]): Client[] => {
   if (!rawList || !Array.isArray(rawList)) return [];
   let maxCode = 0;
@@ -103,12 +104,18 @@ const normalizeClientsWithCodes = (rawList: Client[]): Client[] => {
   });
 
   let nextCode = maxCode > 0 ? maxCode + 1 : 1;
-  return rawList.map((c, idx) => {
+  const list = rawList.map((c, idx) => {
     if (typeof c.code === 'number' && c.code > 0) {
       return c;
     }
     const assigned = maxCode > 0 ? nextCode++ : idx + 1;
     return { ...c, code: assigned };
+  });
+
+  return list.sort((a, b) => {
+    const numA = typeof a.code === 'number' ? a.code : Number(a.code) || 999999;
+    const numB = typeof b.code === 'number' ? b.code : Number(b.code) || 999999;
+    return numA - numB;
   });
 };
 
@@ -139,6 +146,16 @@ export default function App() {
   });
 
   const [clients, setClients] = useState<Client[]>(() => {
+    const pdfImportVersion = 'v2_pdf_426_clients';
+    const isImported = localStorage.getItem('pagos_app_catalog_version') === pdfImportVersion;
+
+    if (!isImported) {
+      localStorage.removeItem('pagos_app_clients_cleared');
+      localStorage.setItem('pagos_app_catalog_version', pdfImportVersion);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(initialClients));
+      return initialClients;
+    }
+
     const saved = localStorage.getItem('pagos_app_clients');
     if (saved !== null) {
       try {
@@ -150,8 +167,7 @@ export default function App() {
         console.error('Error loading clients from localStorage, falling back.', e);
       }
     }
-    // Carga los 5 clientes reales del usuario
-    return normalizeClientsWithCodes(initialClients);
+    return initialClients;
   });
 
   const [settings, setSettings] = useState<UserSettings>(() => {
@@ -377,6 +393,29 @@ export default function App() {
     }
   }, [settings]);
 
+  // One-time startup sync for the official PDF catalog (426 clients)
+  useEffect(() => {
+    // Purge any stale firestore pending mutations or client state from localStorage
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('firestore_mutations_') || k.startsWith('firestore_client_state_'))) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch (e) {}
+
+    const pdfImportVersion = 'v2_pdf_426_clients';
+    if (localStorage.getItem('pagos_app_catalog_version') !== pdfImportVersion) {
+      localStorage.removeItem('pagos_app_clients_cleared');
+      localStorage.setItem('pagos_app_catalog_version', pdfImportVersion);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(initialClients));
+      setClients(initialClients);
+      // Sync all 426 clients to cloud via atomic batches
+      syncAllClientsBatch(initialClients);
+    }
+  }, []);
+
   // --- FIRESTORE REALTIME SYNC (PC ↔ MOBILE CLOUD DATABASE) ---
   useEffect(() => {
     const unsubInvoices = subscribeInvoices((cloudInvoices) => {
@@ -398,9 +437,31 @@ export default function App() {
     });
 
     const unsubClients = subscribeClients((cloudClients) => {
+      // If user explicitly cleared clients, honor it
+      if (localStorage.getItem('pagos_app_clients_cleared') === 'true') {
+        setClients([]);
+        return;
+      }
+
       if (cloudClients && cloudClients.length > 0) {
         const normalized = normalizeClientsWithCodes(cloudClients);
-        setClients(normalized);
+        // If cloudClients has fewer clients than initialClients (initial sync in progress), merge
+        if (normalized.length < initialClients.length) {
+          const map = new Map<number, Client>();
+          initialClients.forEach((c) => map.set(c.code, c));
+          normalized.forEach((c) => map.set(c.code, c));
+          const merged = Array.from(map.values()).sort((a, b) => (a.code || 0) - (b.code || 0));
+          setClients(merged);
+          localStorage.setItem('pagos_app_clients', JSON.stringify(merged));
+          // Sync missing to cloud in batch
+          const missing = initialClients.filter((c) => !cloudClients.some((cc) => cc.code === c.code));
+          if (missing.length > 0) {
+            syncAllClientsBatch(missing);
+          }
+        } else {
+          setClients(normalized);
+          localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
+        }
       } else {
         const localSaved = localStorage.getItem('pagos_app_clients');
         if (localSaved) {
@@ -408,7 +469,6 @@ export default function App() {
             const parsed: Client[] = JSON.parse(localSaved);
             if (Array.isArray(parsed) && parsed.length > 0) {
               const normalized = normalizeClientsWithCodes(parsed);
-              normalized.forEach((c) => syncClientToCloud(c));
               setClients(normalized);
             }
           } catch (e) {}
@@ -546,7 +606,11 @@ export default function App() {
       ruc: cleanRuc,
       createdAt: systemDate
     };
-    setClients(prev => [newClient, ...prev]);
+    setClients(prev => {
+      const next = [...prev, newClient].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
+      localStorage.setItem('pagos_app_clients', JSON.stringify(next));
+      return next;
+    });
     syncClientToCloud(newClient);
     return true;
   };
@@ -641,7 +705,83 @@ export default function App() {
     setClients(normalized);
     localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
     localStorage.removeItem('pagos_app_clients_cleared');
-    await Promise.all(normalized.map((c) => syncClientToCloud(c)));
+    await syncAllClientsBatch(normalized);
+  };
+
+  const handleBatchAddClients = async (newClientsList: Array<{ name: string; ruc?: string }>): Promise<number> => {
+    localStorage.removeItem('pagos_app_clients_cleared');
+    const existingNames = new Set(clients.map(c => c.name.trim().toLowerCase()));
+    let maxCode = clients.reduce((max, c) => Math.max(max, typeof c.code === 'number' ? c.code : 0), 0);
+    const addedClients: Client[] = [];
+
+    for (const item of newClientsList) {
+      const cleanName = item.name.trim();
+      if (!cleanName || existingNames.has(cleanName.toLowerCase())) {
+        continue;
+      }
+      maxCode++;
+      const newClient: Client = {
+        id: `client-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        name: cleanName,
+        code: maxCode,
+        ruc: item.ruc?.trim() ? formatRuc(item.ruc.trim()) : undefined,
+        createdAt: systemDate
+      };
+      existingNames.add(cleanName.toLowerCase());
+      addedClients.push(newClient);
+    }
+
+    if (addedClients.length > 0) {
+      setClients(prev => {
+        const next = [...prev, ...addedClients].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
+        localStorage.setItem('pagos_app_clients', JSON.stringify(next));
+        return next;
+      });
+      // Synchronize in background
+      addedClients.forEach(c => syncClientToCloud(c));
+    }
+
+    return addedClients.length;
+  };
+
+  const handleRestoreBaseCatalog = async (): Promise<number> => {
+    localStorage.removeItem('pagos_app_clients_cleared');
+    const existingCodes = new Set(clients.map(c => c.code));
+    const missing: Client[] = [];
+
+    for (const b of initialClients) {
+      if (!existingCodes.has(b.code)) {
+        missing.push(b);
+        existingCodes.add(b.code);
+      }
+    }
+
+    if (missing.length > 0) {
+      setClients(prev => {
+        const next = [...prev, ...missing].sort((a, b) => (a.code || 0) - (b.code || 0));
+        localStorage.setItem('pagos_app_clients', JSON.stringify(next));
+        return next;
+      });
+      syncAllClientsBatch(missing);
+      return missing.length;
+    } else {
+      if (clients.length === 0) {
+        setClients(initialClients);
+        localStorage.setItem('pagos_app_clients', JSON.stringify(initialClients));
+        syncAllClientsBatch(initialClients);
+        return initialClients.length;
+      }
+      return 0;
+    }
+  };
+
+  const handleResetToCoreClients = async () => {
+    localStorage.removeItem('pagos_app_clients_cleared');
+    const normalized = normalizeClientsWithCodes(initialClients);
+    setClients(normalized);
+    localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
+    await removeAllClientsFromCloud();
+    await syncAllClientsBatch(normalized);
   };
 
   const handleResetApp = async () => {
@@ -1362,6 +1502,7 @@ export default function App() {
                 onAddClient={handleAddClient}
                 onEditClient={handleEditClient}
                 onDeleteClient={handleDeleteClient}
+                onResetToCoreClients={handleResetToCoreClients}
               />
             )}
 
@@ -1373,11 +1514,11 @@ export default function App() {
                 currentUser={currentUser}
                 onSaveUser={handleSaveUser}
                 onDeleteUser={handleDeleteUser}
-                onClearAllInvoices={handleClearAllInvoices}
                 onResetApp={handleResetApp}
                 licenseData={licenseData}
                 onOpenBackupModal={() => setBackupModalOpen(true)}
                 onOpenExportModal={() => setExportModalOpen(true)}
+                clients={clients}
                 onDeactivateLicense={() => {
                   localStorage.removeItem('pagos_app_license_key');
                   localStorage.removeItem('pagos_app_license_verified');
@@ -1425,7 +1566,7 @@ export default function App() {
           }
           if (payload.clients && Array.isArray(payload.clients)) {
             setClients(payload.clients);
-            payload.clients.forEach(c => syncClientToCloud(c));
+            syncAllClientsBatch(payload.clients);
           }
           if (payload.settings) {
             setSettings(prev => {

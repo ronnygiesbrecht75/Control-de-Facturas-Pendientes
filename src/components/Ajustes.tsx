@@ -67,6 +67,7 @@ import {
   removeBiometrics, 
   StoredBiometricCredential 
 } from '../utils/biometrics';
+import { Client } from '../types';
 
 export type SettingsSectionId = 
   | 'visual'
@@ -94,12 +95,12 @@ interface AjustesProps {
   currentUser?: UserAccount | null;
   onSaveUser?: (user: UserAccount) => void;
   onDeleteUser?: (userId: string) => void;
-  onClearAllInvoices?: () => void | Promise<void>;
   onResetApp?: () => void | Promise<void>;
   licenseData?: AppLicense | null;
   onDeactivateLicense?: () => void;
   onOpenBackupModal?: () => void;
   onOpenExportModal?: () => void;
+  clients?: Client[];
 }
 
 export default function Ajustes({
@@ -109,12 +110,12 @@ export default function Ajustes({
   currentUser,
   onSaveUser,
   onDeleteUser,
-  onClearAllInvoices,
   onResetApp,
   licenseData,
   onDeactivateLicense,
   onOpenBackupModal,
-  onOpenExportModal
+  onOpenExportModal,
+  clients = []
 }: AjustesProps) {
   // Navigation section state
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('visual');
@@ -128,7 +129,6 @@ export default function Ajustes({
   
   const [showPassword, setShowPassword] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
-  const [confirmClearInvoices, setConfirmClearInvoices] = useState(false);
   const [confirmResetApp, setConfirmResetApp] = useState(false);
 
   // User Modal states
@@ -494,10 +494,10 @@ export default function Ajustes({
     {
       id: 'mantenimiento',
       label: 'Base de Datos y Mantenimiento',
-      shortDesc: 'Vaciar facturas o restablecer de fábrica',
+      shortDesc: 'Restablecer el sistema de fábrica',
       icon: Database,
       badgeText: 'Mantenimiento',
-      keywords: ['mantenimiento', 'base de datos', 'facturas', 'vaciar', 'eliminar', 'restablecer', 'fabrica', 'reset']
+      keywords: ['mantenimiento', 'base de datos', 'restablecer', 'fabrica', 'reset']
     },
     {
       id: 'licencia',
@@ -1101,44 +1101,25 @@ export default function Ajustes({
                   Utilice estas herramientas antes de entregar la aplicación a su cliente o para iniciar una nueva temporada fiscal desde cero.
                 </p>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                  {/* Vaciar facturas */}
-                  <div className="p-4 rounded-xl border border-rose-100 dark:border-rose-950/20 bg-rose-50/20 dark:bg-rose-950/5 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-xs font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider mb-1">
-                        Vaciar Facturas Registradas
-                      </h4>
-                      <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
-                        Elimina todas las facturas y cobros de la base de datos (tanto localmente como en la nube). Los clientes guardados permanecerán intactos para facilitar la autocompletación.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearInvoices(true)}
-                      className="w-full py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Eliminar Todas las Facturas
-                    </button>
-                  </div>
-
+                <div className="pt-2">
                   {/* Restablecer app */}
-                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">
+                  <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="max-w-xl">
+                      <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                        <RotateCcw className="w-4 h-4 text-rose-500" />
                         Restablecer Todo de Fábrica
                       </h4>
-                      <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
-                        Elimina por completo todas las facturas y todos los clientes guardados (local y en la nube). Restablece la contraseña del administrador a <code className="font-mono bg-slate-200 dark:bg-slate-800 px-1 rounded">admin</code>. Requiere contraseña de Administrador.
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Elimina por completo todas las facturas y todos los clientes guardados (local y en la nube). Restablece la contraseña del administrador a <code className="font-mono bg-slate-200 dark:bg-slate-800 px-1 rounded">admin</code>. Requiere confirmación con la contraseña de Administrador.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setConfirmResetApp(true)}
-                      className="w-full py-2.5 px-3 bg-slate-700 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+                      className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs shrink-0"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      Restablecer Todo de Fábrica
+                      Restablecer Todo
                     </button>
                   </div>
                 </div>
@@ -2009,23 +1990,7 @@ export default function Ajustes({
 
       </div>
 
-      {/* Confirmation Modal: Clear Invoices */}
-      <ConfirmModal
-        isOpen={confirmClearInvoices}
-        title="¿Eliminar TODAS las Facturas?"
-        message="⚠️ ¿Estás seguro de que deseas eliminar TODAS las facturas cargadas de la base de datos? Esta acción no se puede deshacer."
-        confirmText="Sí, Eliminar Todo"
-        cancelText="Cancelar"
-        variant="danger"
-        onConfirm={async () => {
-          if (onClearAllInvoices) {
-            await onClearAllInvoices();
-            setNotification({ type: 'success', message: 'Se han eliminado todas las facturas con éxito (local y en la nube).' });
-            setTimeout(() => setNotification(null), 4000);
-          }
-        }}
-        onClose={() => setConfirmClearInvoices(false)}
-      />
+
 
       {/* High Security Modal: Reset All to Factory (Requires Admin Password) */}
       <ResetFactoryModal

@@ -14,7 +14,8 @@ import {
   onSnapshot,
   getDocs,
   arrayUnion,
-  enableNetwork
+  enableNetwork,
+  writeBatch
 } from './firebase';
 import { Invoice, Client, UserSettings, UserAccount, AppLicense, LicenseValidationResult } from '../types';
 
@@ -96,6 +97,24 @@ export async function syncClientToCloud(client: Client) {
     await setDoc(docRef, sanitizeData(client), { merge: true });
   } catch (e) {
     console.error('Failed to sync client to cloud:', e);
+  }
+}
+
+export async function syncAllClientsBatch(clientsList: Client[]) {
+  try {
+    // Firestore writeBatch max 500 operations per batch
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < clientsList.length; i += CHUNK_SIZE) {
+      const chunk = clientsList.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const client of chunk) {
+        const docRef = doc(db, 'clients', client.id);
+        batch.set(docRef, sanitizeData(client), { merge: true });
+      }
+      await batch.commit();
+    }
+  } catch (e) {
+    console.error('Failed to batch sync clients to cloud:', e);
   }
 }
 

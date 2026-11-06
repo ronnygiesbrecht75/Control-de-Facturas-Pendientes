@@ -16,6 +16,7 @@ interface RegistrarFacturaProps {
 
 export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [] }: RegistrarFacturaProps) {
   // Input references for sequential Enter navigation
+  const categorySelectRef = useRef<HTMLSelectElement>(null);
   const clientCodeInputRef = useRef<HTMLInputElement>(null);
   const clientInputRef = useRef<HTMLInputElement>(null);
   const searchModalInputRef = useRef<HTMLInputElement>(null);
@@ -38,8 +39,6 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
   const [clientName, setClientName] = useState<string>('');
   const [clientRuc, setClientRuc] = useState<string>('');
   const [rucSuccessMsg, setRucSuccessMsg] = useState<string | null>(null);
-  const [rucLookupAttempted, setRucLookupAttempted] = useState<boolean>(false);
-  const clientRucInputRef = useRef<HTMLInputElement>(null);
   
   // Client search modal state (F5)
   const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
@@ -54,7 +53,7 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
   const [amount, setAmount] = useState<number>(0);
   const [invoiceDate, setInvoiceDate] = useState(systemDate);
   const [terms, setTerms] = useState<number>(0);
-  const [paid, setPaid] = useState<boolean>(false);
+  const [paid, setPaid] = useState<boolean>(true);
   const [paidAmount, setPaidAmount] = useState<number>(0);
   const [paymentDate, setPaymentDate] = useState(systemDate);
 
@@ -88,15 +87,21 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     };
   }, []);
 
-  // Filter clients inside the F5 search modal
-  const modalFilteredClients = clients.filter((c) => {
-    const term = modalSearchTerm.trim().toLowerCase();
-    if (!term) return true;
-    const matchName = c.name.toLowerCase().includes(term);
-    const matchCode = typeof c.code === 'number' && c.code.toString().includes(term);
-    const matchRuc = c.ruc ? c.ruc.toLowerCase().includes(term) : false;
-    return matchName || matchCode || matchRuc;
-  });
+  // Filter clients inside the F5 search modal and sort numerically by code (1, 2, 3, 4...)
+  const modalFilteredClients = clients
+    .filter((c) => {
+      const term = modalSearchTerm.trim().toLowerCase();
+      if (!term) return true;
+      const matchName = c.name.toLowerCase().includes(term);
+      const matchCode = typeof c.code === 'number' && c.code.toString().includes(term);
+      const matchRuc = c.ruc ? c.ruc.toLowerCase().includes(term) : false;
+      return matchName || matchCode || matchRuc;
+    })
+    .sort((a, b) => {
+      const numA = typeof a.code === 'number' ? a.code : Number(a.code) || 999999;
+      const numB = typeof b.code === 'number' ? b.code : Number(b.code) || 999999;
+      return numA - numB;
+    });
 
   // Reset highlight index when search term changes
   useEffect(() => {
@@ -126,68 +131,53 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     }, 50);
   };
 
-  const handleLookupRuc = () => {
-    const rawRuc = clientRuc.trim();
-    if (!rawRuc) {
-      setNotification({
-        type: 'error',
-        message: 'Ingrese un número de RUC o C.I. para buscar en los clientes registrados.'
-      });
-      clientRucInputRef.current?.focus();
-      return;
-    }
+  // Helper to find a client either by sequential integer code (e.g. 1, 14, 426) or by RUC (e.g. 80004464-9, 80004464)
+  const findClientByCodeOrRuc = (rawVal: string): Client | undefined => {
+    const trimmed = rawVal.trim();
+    if (!trimmed) return undefined;
 
-    // Normalización para comparar RUC flexiblemente contra clientes registrados
     const normalizeDigits = (val: string) => val.replace(/\D/g, '');
     const normalizeWithHyphen = (val: string) => val.replace(/[^\d-]/g, '').toLowerCase();
 
-    const cleanInputHyphen = normalizeWithHyphen(rawRuc);
-    const cleanInputDigits = normalizeDigits(rawRuc);
+    const cleanInputHyphen = normalizeWithHyphen(trimmed);
+    const cleanInputDigits = normalizeDigits(trimmed);
 
-    const foundExisting = clients.find((c) => {
-      if (!c.ruc) return false;
-      const cHyphen = normalizeWithHyphen(c.ruc);
-      const cDigits = normalizeDigits(c.ruc);
+    // If it has a hyphen or 5+ digits, check RUC first
+    if (trimmed.includes('-') || cleanInputDigits.length >= 5) {
+      const foundByRuc = clients.find((c) => {
+        if (!c.ruc) return false;
+        const cHyphen = normalizeWithHyphen(c.ruc);
+        const cDigits = normalizeDigits(c.ruc);
 
-      // Coincidencia exacta con guión (ej: "80003626-3")
-      if (cHyphen && cHyphen === cleanInputHyphen) return true;
-
-      // Coincidencia de todos los dígitos (ej: "800036263")
-      if (cDigits && cDigits === cleanInputDigits) return true;
-
-      // Si el usuario escribió sin dígito verificador y el cliente registrado tiene guión (ej: "80003626")
-      const cBase = cHyphen.split('-')[0];
-      if (cBase && cBase === cleanInputDigits) return true;
-
-      // Si el usuario escribió con guión y el cliente registrado solo tiene números sin guión
-      const inputBase = cleanInputHyphen.split('-')[0];
-      if (inputBase && cDigits === inputBase) return true;
-
-      return false;
-    });
-
-    if (foundExisting) {
-      setClientName(foundExisting.name);
-      setClientCode(foundExisting.code ? String(foundExisting.code) : '');
-      setClientRuc(foundExisting.ruc || rawRuc);
-      setRucSuccessMsg(`✓ Cliente: ${foundExisting.name}`);
-      setNotification({
-        type: 'success',
-        message: `Cliente encontrado: "${foundExisting.name}" (Cód. #${foundExisting.code || '-'}).`
+        if (cHyphen && cHyphen === cleanInputHyphen) return true;
+        if (cDigits && cDigits === cleanInputDigits) return true;
+        const cBase = cHyphen.split('-')[0];
+        if (cBase && cBase === cleanInputDigits) return true;
+        const inputBase = cleanInputHyphen.split('-')[0];
+        if (inputBase && cDigits === inputBase) return true;
+        return false;
       });
-      setTimeout(() => {
-        sucursalInputRef.current?.focus();
-        sucursalInputRef.current?.select();
-      }, 50);
-    } else {
-      setRucSuccessMsg(null);
-      setNotification({
-        type: 'error',
-        message: `No se encontró ningún cliente registrado con el RUC "${rawRuc}". Regístrelo en la pestaña Clientes o verifique el número.`
-      });
-      clientRucInputRef.current?.focus();
-      clientRucInputRef.current?.select();
+      if (foundByRuc) return foundByRuc;
     }
+
+    // Otherwise, check by sequential client code (e.g. 1, 2, 35)
+    const codeNum = parseInt(trimmed, 10);
+    if (!isNaN(codeNum) && codeNum > 0) {
+      const foundByCode = clients.find((c) => c.code === codeNum);
+      if (foundByCode) return foundByCode;
+    }
+
+    // Fallback: Check if it matches any RUC digits
+    if (cleanInputDigits.length >= 3) {
+      const fallbackRuc = clients.find((c) => {
+        if (!c.ruc) return false;
+        const cDigits = normalizeDigits(c.ruc);
+        return cDigits === cleanInputDigits;
+      });
+      if (fallbackRuc) return fallbackRuc;
+    }
+
+    return undefined;
   };
 
   const handleModalKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -213,37 +203,40 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     }
   };
 
-  // Handle Enter on Client Code Input
+  // Handle Enter on Client Code / RUC Input
   const handleClientCodeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = clientCode.trim();
       if (!val) {
-        // Si el cuadro de Cód. está vacío, avanzar directamente al cuadro de Nombre sin bloquear ni dar error
-        setNotification(null);
-        clientInputRef.current?.focus();
-        clientInputRef.current?.select();
+        setNotification({
+          type: 'error',
+          message: 'Ingrese el Código o RUC del cliente (o presione [F5] para buscar).'
+        });
+        clientCodeInputRef.current?.focus();
+        clientCodeInputRef.current?.select();
         return;
       }
 
-      const codeNum = parseInt(val, 10);
-      const found = clients.find((c) => c.code === codeNum);
+      const found = findClientByCodeOrRuc(val);
       if (found) {
         setClientName(found.name);
         setClientCode(String(found.code));
         setClientRuc(found.ruc || '');
         setRucSuccessMsg(found.ruc ? `✓ RUC: ${found.ruc}` : null);
         setNotification(null);
-        // Avanzar al cuadro de Nombre para permitir edición o avanzar con Enter
-        clientInputRef.current?.focus();
-        clientInputRef.current?.select();
+        // Avanzar DIRECTAMENTE al cuadro de N° de Factura (Sucursal)
+        setTimeout(() => {
+          sucursalInputRef.current?.focus();
+          sucursalInputRef.current?.select();
+        }, 30);
       } else {
         setNotification({
           type: 'error',
-          message: `El código #${val} no existe en clientes. Escriba el nombre o presione [F5] para buscar.`
+          message: `No se encontró ningún cliente con el Código o RUC "${val}". Presione [F5] para buscar o verifique el número.`
         });
-        clientInputRef.current?.focus();
-        clientInputRef.current?.select();
+        clientCodeInputRef.current?.focus();
+        clientCodeInputRef.current?.select();
       }
     } else if (e.key === 'F5') {
       e.preventDefault();
@@ -265,9 +258,9 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
           }
         }
       }
-      // Con otro Enter avanzar al cuadro de RUC
-      clientRucInputRef.current?.focus();
-      clientRucInputRef.current?.select();
+      // Con Enter avanzar directo a la sucursal del número de factura
+      sucursalInputRef.current?.focus();
+      sucursalInputRef.current?.select();
     } else if (e.key === 'F5') {
       e.preventDefault();
       e.stopPropagation();
@@ -389,14 +382,13 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     setNumero('');
     setAmount(0);
     setTerms(0);
-    setPaid(false);
+    setPaid(true);
     setPaidAmount(0);
     setNotification({ type: 'success', message: '¡Factura registrada exitosamente!' });
 
-    // Instantly refocus the very first field ("Código del Cliente") to start next entry with Enter
+    // Instantly refocus the very first field ("Destino de Factura / Categoría") to start next entry with Enter
     setTimeout(() => {
-      clientCodeInputRef.current?.focus();
-      clientCodeInputRef.current?.select();
+      categorySelectRef.current?.focus();
     }, 50);
 
     // Clear notification after 4 seconds
@@ -405,9 +397,9 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     }, 4000);
   };
 
-  // Focus the first input field on component load
+  // Focus the first input field on component load: Destino de Factura (Categoría)
   useEffect(() => {
-    clientCodeInputRef.current?.focus();
+    categorySelectRef.current?.focus();
   }, []);
 
   return (
@@ -436,24 +428,42 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
             </div>
           )}
 
-          {/* Form Selector for Category - compact dropdown with arrow */}
+          {/* Form Selector for Category - Single Dropdown Box */}
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1" htmlFor="category-select">
-              Destino de Factura (Categoría)
-            </label>
+            <div className="mb-1 max-w-md">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300" htmlFor="category-select">
+                Destino de Factura (Categoría)
+              </label>
+            </div>
             <div className="relative max-w-md">
               <select
+                ref={categorySelectRef}
                 id="category-select"
                 value={category}
                 onChange={(e) => {
                   setCategory(e.target.value as InvoiceCategory);
-                  clientCodeInputRef.current?.focus();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === '1' || e.code === 'Numpad1') {
+                    e.preventDefault();
+                    setCategory('Facturas');
+                  } else if (e.key === '2' || e.code === 'Numpad2') {
+                    e.preventDefault();
+                    setCategory('Otras');
+                  } else if (e.key === '3' || e.code === 'Numpad3') {
+                    e.preventDefault();
+                    setCategory('Cristian');
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clientCodeInputRef.current?.focus();
+                    clientCodeInputRef.current?.select();
+                  }
                 }}
                 className="w-full appearance-none pl-3.5 pr-10 py-2.5 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer shadow-xs"
               >
-                <option value="Facturas">Facturas</option>
-                <option value="Otras">Otras Facturas</option>
-                <option value="Cristian">Facturas de Cristian</option>
+                <option value="Facturas">1 - Facturas</option>
+                <option value="Otras">2 - Otras Facturas</option>
+                <option value="Cristian">3 - Facturas de Cristian</option>
               </select>
               <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-amber-600 dark:text-amber-400">
                 <ChevronDown className="w-4 h-4" />
@@ -462,17 +472,17 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* 1. Código y Nombre del Cliente con soporte F5 */}
+            {/* 1. Código / RUC y Nombre del Cliente con soporte F5 */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400" htmlFor="client-code-input">
-                  Cliente
+                  Cliente <span className="font-normal text-slate-400 text-[11px]">(Cód. o RUC)</span>
                 </label>
                 <button
                   type="button"
                   onClick={openSearchModal}
                   className="text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 inline-flex items-center gap-1.5 cursor-pointer bg-amber-100/70 dark:bg-amber-950/50 hover:bg-amber-200/70 px-2 py-0.5 rounded-lg border border-amber-300 dark:border-amber-800 transition-colors"
-                  title="Buscar cliente por nombre o código (F5)"
+                  title="Buscar cliente por nombre, código o RUC (F5)"
                 >
                   <Search className="w-3 h-3" />
                   <span>Buscar</span>
@@ -483,19 +493,18 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
               </div>
 
               <div className="grid grid-cols-12 gap-2 items-center">
-                {/* Cuadro chico para el código de cliente */}
-                <div className="col-span-4 sm:col-span-3">
+                {/* Cuadro para Cód. o RUC */}
+                <div className="col-span-5 sm:col-span-4">
                   <input
                     id="client-code-input"
                     ref={clientCodeInputRef}
                     type="text"
-                    inputMode="numeric"
                     value={clientCode}
                     onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, '');
+                      const val = e.target.value;
                       setClientCode(val);
-                      if (val) {
-                        const found = clients.find(c => c.code === Number(val));
+                      if (val.trim()) {
+                        const found = findClientByCodeOrRuc(val);
                         if (found) {
                           setClientName(found.name);
                           setClientRuc(found.ruc || '');
@@ -504,72 +513,36 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
                       }
                     }}
                     onKeyDown={handleClientCodeKeyDown}
-                    className="w-full text-center px-2 py-2 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-gold font-mono font-black text-sm"
-                    placeholder="Cód."
-                    title="Ingrese el código del cliente y presione Enter (o F5 para buscar)"
+                    className="w-full text-center px-2 py-2 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-gold font-mono font-black text-xs sm:text-sm"
+                    placeholder="Cód. o RUC"
+                    title="Ingrese el código o RUC del cliente y presione Enter (o F5 para buscar)"
                   />
                 </div>
 
-                {/* Cuadro del nombre asignado al código */}
-                <div className="col-span-8 sm:col-span-9">
+                {/* Cuadro del nombre asignado al código (Solo lectura, no editable) */}
+                <div className="col-span-7 sm:col-span-8">
                   <input
                     id="client-name"
                     ref={clientInputRef}
                     type="text"
                     value={clientName}
-                    onChange={(e) => setClientName(e.target.value)}
-                    onKeyDown={handleClientNameKeyDown}
-                    className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-gold font-medium text-sm"
-                    placeholder="Nombre del cliente o Razón Social"
+                    readOnly
+                    tabIndex={-1}
+                    className="w-full px-3.5 py-2 bg-slate-100 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200 rounded-lg border border-slate-200 dark:border-slate-800 font-bold text-sm cursor-default select-none focus:outline-none"
+                    placeholder="Cliente asignado automáticamente"
                     required
                   />
                 </div>
               </div>
 
-              {/* Buscador de RUC en Clientes Registrados */}
-              <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5">
-                <input
-                  id="invoice-client-ruc"
-                  ref={clientRucInputRef}
-                  type="text"
-                  value={clientRuc}
-                  onChange={(e) => {
-                    setClientRuc(e.target.value);
-                    setRucSuccessMsg(null);
-                    setRucLookupAttempted(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const rawRuc = clientRuc.trim();
-                      if (!rawRuc || rucSuccessMsg || rucLookupAttempted) {
-                        sucursalInputRef.current?.focus();
-                        sucursalInputRef.current?.select();
-                      } else {
-                        setRucLookupAttempted(true);
-                        handleLookupRuc();
-                      }
-                    }
-                  }}
-                  className="flex-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono text-xs font-bold"
-                  placeholder="RUC / C.I. (Opcional - ej. 80003000-1)"
-                  title="Ingrese RUC y presione Enter o Buscar para buscar en los clientes registrados"
-                />
-                <button
-                  type="button"
-                  onClick={handleLookupRuc}
-                  className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg text-xs flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  title="Buscar en la lista de Clientes registrados"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Buscar en Clientes</span>
-                </button>
-              </div>
-
-              {rucSuccessMsg && (
-                <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1 truncate animate-fade-in">
-                  {rucSuccessMsg}
-                </p>
+              {/* RUC badge when client is identified */}
+              {clientRuc && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs animate-fade-in">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400 text-[11px]">RUC:</span>
+                  <span className="font-mono font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-200/70 dark:border-amber-800/60 text-[11px]">
+                    {clientRuc}
+                  </span>
+                </div>
               )}
             </div>
 
@@ -704,8 +677,8 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
                       : 'bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-700 focus:ring-primary-gold'
                   }`}
                 >
-                  <option value="2">2 - No</option>
                   <option value="1">1 - Sí</option>
+                  <option value="2">2 - No</option>
                 </select>
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2.5 text-slate-500 dark:text-slate-400">
                   <ChevronDown className="w-4 h-4" />

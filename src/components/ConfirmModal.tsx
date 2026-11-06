@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, Trash2, X, Check } from 'lucide-react';
 
 interface ConfirmModalProps {
@@ -27,6 +27,43 @@ export default function ConfirmModal({
   onConfirm,
   onClose
 }: ConfirmModalProps) {
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Auto-focus the confirm button immediately when modal opens so pressing Enter confirms
+  useEffect(() => {
+    if (isOpen) {
+      confirmBtnRef.current?.focus();
+      const timer = setTimeout(() => {
+        confirmBtnRef.current?.focus();
+      }, 30);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen]);
+
+  // Handle Enter and Escape keyboard shortcuts
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'Enter') {
+        const active = document.activeElement;
+        // If user manually focused the cancel or close button, do not confirm
+        if (active && active.getAttribute('data-action') === 'cancel') {
+          return;
+        }
+        e.preventDefault();
+        onConfirm();
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, onConfirm, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -40,6 +77,8 @@ export default function ConfirmModal({
       >
         {/* Close Button */}
         <button 
+          type="button"
+          data-action="cancel"
           onClick={onClose}
           className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg transition-colors cursor-pointer"
           aria-label="Cerrar modal"
@@ -77,24 +116,28 @@ export default function ConfirmModal({
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
             type="button"
+            data-action="cancel"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 rounded-xl transition-colors cursor-pointer"
+            className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 rounded-xl transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-slate-400"
           >
             {cancelText}
           </button>
 
           <button
+            ref={confirmBtnRef}
+            autoFocus
             type="button"
+            data-action="confirm"
             onClick={() => {
               onConfirm();
               onClose();
             }}
-            className={`px-4 py-2 text-xs font-bold text-white rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2 text-xs font-bold text-white rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer outline-none focus:ring-2 focus:ring-offset-2 ring-2 ${
               variant === 'danger'
-                ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
+                ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800 ring-rose-400/60 focus:ring-rose-500'
                 : variant === 'warning'
-                ? 'bg-amber-600 hover:bg-amber-700 text-slate-950'
-                : 'bg-slate-900 hover:bg-slate-950 dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950'
+                ? 'bg-amber-600 hover:bg-amber-700 text-slate-950 ring-amber-400/60 focus:ring-amber-500'
+                : 'bg-slate-900 hover:bg-slate-950 dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950 ring-amber-400/60 focus:ring-amber-500'
             }`}
           >
             {variant === 'danger' && <Trash2 className="w-3.5 h-3.5" />}

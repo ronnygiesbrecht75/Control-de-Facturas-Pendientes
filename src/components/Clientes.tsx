@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Client } from '../types';
 import { Users, UserPlus, Search, Trash2, Edit3, ArrowLeft, ArrowRight, Check, AlertCircle, Loader2, Sparkles } from 'lucide-react';
 import ConfirmModal from './ConfirmModal';
@@ -15,9 +15,16 @@ interface ClientesProps {
   onAddClient: (name: string, ruc?: string) => boolean | string;
   onEditClient?: (updatedClient: Client, oldClient: Client, updateInvoices: boolean) => boolean | string;
   onDeleteClient: (id: string) => void;
+  onResetToCoreClients?: () => void | Promise<void>;
 }
 
-export default function Clientes({ clients, onAddClient, onEditClient, onDeleteClient }: ClientesProps) {
+export default function Clientes({ 
+  clients, 
+  onAddClient, 
+  onEditClient, 
+  onDeleteClient,
+  onResetToCoreClients
+}: ClientesProps) {
   const clientInputRef = useRef<HTMLInputElement>(null);
   const rucInputRef = useRef<HTMLInputElement>(null);
   const [newClientName, setNewClientName] = useState('');
@@ -120,15 +127,24 @@ export default function Clientes({ clients, onAddClient, onEditClient, onDeleteC
     }, 4000);
   };
 
-  // Filter clients based on name, code, or RUC (case insensitive)
-  const filteredClients = clients.filter(client => {
+  // Filter clients based on name, code, or RUC (case insensitive) and sort NUMERICALLY by code: 1, 2, 3, 4...
+  const filteredClients = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return true;
-    const matchesName = client.name.toLowerCase().includes(term);
-    const matchesCode = typeof client.code === 'number' && client.code.toString().includes(term);
-    const matchesRuc = client.ruc ? client.ruc.toLowerCase().includes(term) : false;
-    return matchesName || matchesCode || matchesRuc;
-  });
+    const list = clients.filter(client => {
+      if (!term) return true;
+      const matchesName = client.name.toLowerCase().includes(term);
+      const matchesCode = typeof client.code === 'number' && client.code.toString().includes(term);
+      const matchesRuc = client.ruc ? client.ruc.toLowerCase().includes(term) : false;
+      return matchesName || matchesCode || matchesRuc;
+    });
+
+    // Numerical sort: 1, 2, 3, 4, 5... (not lexicographical 1, 10, 100...)
+    return list.sort((a, b) => {
+      const numA = typeof a.code === 'number' ? a.code : Number(a.code) || 999999;
+      const numB = typeof b.code === 'number' ? b.code : Number(b.code) || 999999;
+      return numA - numB;
+    });
+  }, [clients, searchTerm]);
 
   // Pagination calculations
   const totalPages = Math.ceil(filteredClients.length / pageSize) || 1;
@@ -297,16 +313,18 @@ export default function Clientes({ clients, onAddClient, onEditClient, onDeleteC
               </h3>
             </div>
 
-            {/* Quick Search Input */}
-            <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar por nombre, cód. o RUC..."
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Quick Search Input */}
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Buscar por nombre, cód. o RUC..."
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
             </div>
           </div>
 
@@ -496,6 +514,8 @@ export default function Clientes({ clients, onAddClient, onEditClient, onDeleteC
         }}
         onClose={() => setClientToDelete(null)}
       />
+
+
 
       {/* Edit Client Modal */}
       <EditClientModal

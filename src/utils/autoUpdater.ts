@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const CURRENT_APP_VERSION = '1.7.8';
+export const CURRENT_APP_VERSION = '1.7.9';
 
 export interface ReleaseAsset {
   name: string;
@@ -206,7 +206,9 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
     releaseName: `Control de Pagos v${CURRENT_APP_VERSION} (Al Día)`,
     releaseDate: nowStr,
     releaseNotes: [
-      'Versión v1.7.7 instalada y operativa.',
+      'Versión v1.7.9 instalada y operativa.',
+      'Ordenamiento numérico estricto de clientes por código secuencial (1, 2, 3, 4, ...).',
+      'Optimización de sincronización por lotes atómicos (writeBatch) en Firestore.',
       'Edición de Clientes: nuevo botón y modal para editar RUC y Razón Social de clientes registrados con sincronización automática en facturas.',
       'Paginación configurable en la Lista de Clientes: selector para elegir cuántos clientes ver por página (10, 25, 50, 100 o Todos).',
       'Líneas de tabla optimizadas con tonalidad gris suave y armónica.',
