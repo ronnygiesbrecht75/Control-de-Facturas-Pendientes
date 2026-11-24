@@ -46,29 +46,53 @@ export interface Invoice {
   paymentDate?: string; // Fecha de Pago (Opcional, e.g. "YYYY-MM-DD")
   paymentMethod?: PaymentMethod;
   paymentDetails?: PaymentDetails;
+  originalAmount?: number;      // Monto original antes de descuentos por Nota de Crédito
+  creditNoteDiscount?: number;  // Total descontado por Notas de Crédito asociadas
+}
+
+export interface CreditNote {
+  id: string;
+  sucursal: string; // e.g. "001"
+  caja: string;     // e.g. "009"
+  numero: string;   // e.g. "0000123"
+  date: string;     // YYYY-MM-DD
+  clientName: string;
+  clientCode?: number;
+  clientRuc?: string;
+  associatedInvoiceId?: string;
+  associatedInvoiceNumber: string;
+  amountIva5: number;    // Monto IVA 5% en PYG
+  amountIva10: number;   // Monto IVA 10% en PYG
+  amountExentas: number; // Monto Exentas en PYG
+  totalAmount: number;   // Suma total de la Nota de Crédito
+  createdAt?: string;
 }
 
 export type TabId = 
   | 'registrar-factura'
   | 'registrar-remision'
+  | 'registrar-nota-credito'
   | 'registrar-pagos'
   | 'cobro-movil'
   | 'facturas-pendientes'
   | 'facturas'
   | 'otras-facturas'
   | 'cristian-facturas'
+  | 'notas-credito'
   | 'clientes'
   | 'ajustes';
 
 export interface UserPermissions {
   'registrar-factura': boolean;
   'registrar-remision': boolean;
+  'registrar-nota-credito': boolean;
   'registrar-pagos': boolean;
   'cobro-movil': boolean;
   'facturas-pendientes': boolean;
   'facturas': boolean;
   'otras-facturas': boolean;
   'cristian-facturas': boolean;
+  'notas-credito': boolean;
   'clientes': boolean;
   'ajustes': boolean;
 }
@@ -92,6 +116,7 @@ export interface UserSettings {
 export interface BackupData {
   version: string;
   invoices: Invoice[];
+  creditNotes?: CreditNote[];
   settings: UserSettings;
   users?: UserAccount[];
   backupDate: string;

@@ -90,11 +90,12 @@ export function exportInvoicesToCSV(
 }
 
 // Build standard backup data object
-export function createBackupPayload(invoices: Invoice[], settings: any, clients?: any[], systemDate?: string) {
+export function createBackupPayload(invoices: Invoice[], settings: any, clients?: any[], systemDate?: string, creditNotes?: any[]) {
   return {
     version: '2.0.0',
     appName: 'Control de Pagos y Facturas',
     invoices,
+    creditNotes: creditNotes || [],
     clients: clients || [],
     settings: {
       darkMode: settings.darkMode,
@@ -108,8 +109,8 @@ export function createBackupPayload(invoices: Invoice[], settings: any, clients?
 }
 
 // Download JSON database backup file
-export function exportBackup(invoices: Invoice[], settings: any, clients?: any[]) {
-  const data = createBackupPayload(invoices, settings, clients);
+export function exportBackup(invoices: Invoice[], settings: any, clients?: any[], creditNotes?: any[]) {
+  const data = createBackupPayload(invoices, settings, clients, undefined, creditNotes);
 
   const str = JSON.stringify(data, null, 2);
   const blob = new Blob([str], { type: 'application/json' });

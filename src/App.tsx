@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Invoice, 
+  CreditNote,
   InvoiceCategory, 
   UserSettings,
   Client,
@@ -18,7 +19,8 @@ import {
   initialInvoices, 
   defaultSettings, 
   getInvoiceStatus,
-  formatPYG
+  formatPYG,
+  formatInvoiceNumber
 } from './utils/mockData';
 import {
   initialClients
@@ -34,6 +36,10 @@ import {
   syncInvoiceToCloud, 
   removeInvoiceFromCloud, 
   removeAllInvoicesFromCloud,
+  subscribeCreditNotes,
+  syncCreditNoteToCloud,
+  removeCreditNoteFromCloud,
+  removeAllCreditNotesFromCloud,
   subscribeClients,
   syncClientToCloud,
   syncAllClientsBatch,
@@ -57,6 +63,8 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import LockScreen from './components/LockScreen';
 import RegistrarFactura from './components/RegistrarFactura';
 import RegistrarRemision from './components/RegistrarRemision';
+import RegistrarNotaCredito from './components/RegistrarNotaCredito';
+import NotasCreditoList from './components/NotasCreditoList';
 import FacturasPendientes from './components/FacturasPendientes';
 import FacturaList from './components/FacturaList';
 import RegistrarPagos from './components/RegistrarPagos';
@@ -73,6 +81,7 @@ import {
   PlusCircle, 
   Clock, 
   FileText,
+  FileMinus2,
   CreditCard, 
   Settings2,
   Calendar,
@@ -144,6 +153,22 @@ export default function App() {
     }
     return initialInvoices;
   });
+
+  const [creditNotes, setCreditNotes] = useState<CreditNote[]>(() => {
+    const saved = localStorage.getItem('pagos_app_credit_notes');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (e) {
+        console.error('Error loading credit notes from localStorage:', e);
+      }
+    }
+    return [];
+  });
+
+  const [invoicesSyncedFromCloud, setInvoicesSyncedFromCloud] = useState(false);
+  const [creditNotesSyncedFromCloud, setCreditNotesSyncedFromCloud] = useState(false);
 
   const [clients, setClients] = useState<Client[]>(() => {
     const pdfImportVersion = 'v2_pdf_426_clients';
@@ -349,6 +374,10 @@ export default function App() {
   }, [invoices]);
 
   useEffect(() => {
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify(creditNotes));
+  }, [creditNotes]);
+
+  useEffect(() => {
     localStorage.setItem('pagos_app_clients', JSON.stringify(clients));
   }, [clients]);
 
@@ -434,6 +463,37 @@ export default function App() {
           } catch (e) {}
         }
       }
+      setInvoicesSyncedFromCloud(true);
+    });
+
+    let isFirstCreditNotesSnapshot = true;
+    const unsubCreditNotes = subscribeCreditNotes((cloudCreditNotes) => {
+      if (cloudCreditNotes && cloudCreditNotes.length > 0) {
+        isFirstCreditNotesSnapshot = false;
+        setCreditNotes(cloudCreditNotes);
+        localStorage.setItem('pagos_app_credit_notes', JSON.stringify(cloudCreditNotes));
+      } else if (isFirstCreditNotesSnapshot) {
+        isFirstCreditNotesSnapshot = false;
+        const localSaved = localStorage.getItem('pagos_app_credit_notes');
+        let restoredLocal = false;
+        if (localSaved) {
+          try {
+            const parsed: CreditNote[] = JSON.parse(localSaved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              parsed.forEach((cn) => syncCreditNoteToCloud(cn));
+              setCreditNotes(parsed);
+              restoredLocal = true;
+            }
+          } catch (e) {}
+        }
+        if (!restoredLocal) {
+          setCreditNotes([]);
+        }
+      } else {
+        setCreditNotes([]);
+        localStorage.setItem('pagos_app_credit_notes', JSON.stringify([]));
+      }
+      setCreditNotesSyncedFromCloud(true);
     });
 
     const unsubClients = subscribeClients((cloudClients) => {
@@ -523,6 +583,7 @@ export default function App() {
 
     return () => {
       unsubInvoices();
+      unsubCreditNotes();
       unsubClients();
       unsubSettings();
       unsubUsers();
@@ -569,12 +630,14 @@ export default function App() {
         const allTabs: TabId[] = [
           'registrar-factura',
           'registrar-remision',
+          'registrar-nota-credito',
           'registrar-pagos',
           'cobro-movil',
           'facturas-pendientes',
           'facturas',
           'otras-facturas',
           'cristian-facturas',
+          'notas-credito',
           'clientes',
           'ajustes'
         ];
@@ -786,17 +849,194 @@ export default function App() {
 
   const handleResetApp = async () => {
     setInvoices([]);
+    setCreditNotes([]);
     setClients([]);
     setSettings(defaultSettings);
     localStorage.setItem('pagos_app_invoices', JSON.stringify([]));
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify([]));
     localStorage.setItem('pagos_app_clients', JSON.stringify([]));
     localStorage.setItem('pagos_app_clients_cleared', 'true');
     localStorage.setItem('pagos_app_settings', JSON.stringify(defaultSettings));
     await Promise.all([
       removeAllInvoicesFromCloud(),
+      removeAllCreditNotesFromCloud(),
       removeAllClientsFromCloud(),
       syncSettingsToCloud(defaultSettings)
     ]);
+  };
+
+  // Helper to match a Credit Note to its associated Invoice reliably (by ID or by invoice number + client)
+  const doesCreditNoteMatchInvoice = (cn: CreditNote, inv: Invoice): boolean => {
+    if (cn.associatedInvoiceId && cn.associatedInvoiceId === inv.id) {
+      return true;
+    }
+    const normalizeNum = (val?: string) => (val || '').replace(/\D/g, '');
+    const invFull =
+      inv.documentType === 'remision'
+        ? `rem n° ${inv.remisionNumero || inv.numero}`
+        : formatInvoiceNumber(inv.sucursal, inv.caja, inv.numero);
+    const cnTargetLower = (cn.associatedInvoiceNumber || '').trim().toLowerCase();
+    const invFullLower = invFull.trim().toLowerCase();
+
+    const sameClient =
+      (typeof cn.clientCode === 'number' && typeof inv.clientCode === 'number' && cn.clientCode === inv.clientCode) ||
+      cn.clientName.trim().toLowerCase() === inv.clientName.trim().toLowerCase();
+
+    if (!sameClient || !cnTargetLower) return false;
+
+    if (cnTargetLower === invFullLower) return true;
+
+    const cnDigits = normalizeNum(cn.associatedInvoiceNumber);
+    const invFullDigits = normalizeNum(invFull);
+    const invShortDigits = normalizeNum(inv.documentType === 'remision' ? inv.remisionNumero || inv.numero : inv.numero);
+
+    if (cnDigits && invFullDigits && cnDigits === invFullDigits) return true;
+    if (cnDigits && invShortDigits && parseInt(cnDigits, 10) === parseInt(invShortDigits, 10)) return true;
+
+    return false;
+  };
+
+  // Automatic reconciliation: once both Invoices and Credit Notes are synced from Firestore,
+  // clear any orphaned creditNoteDiscount left from previously deleted Credit Notes and keep totals exact.
+  useEffect(() => {
+    if (!invoicesSyncedFromCloud || !creditNotesSyncedFromCloud) return;
+
+    const changedInvoices: Invoice[] = [];
+    const nextInvoices = invoices.map((inv) => {
+      const matchingNotes = creditNotes.filter((cn) => doesCreditNoteMatchInvoice(cn, inv));
+      const expectedDiscount = matchingNotes.reduce((sum, cn) => sum + (cn.totalAmount || 0), 0);
+      const currentDiscount = inv.creditNoteDiscount || 0;
+      const baseOriginal = inv.originalAmount ?? (inv.amount + currentDiscount);
+
+      if (expectedDiscount > 0) {
+        const expectedAmount = Math.max(0, baseOriginal - expectedDiscount);
+        const needsUpdate =
+          currentDiscount !== expectedDiscount ||
+          inv.originalAmount !== baseOriginal ||
+          inv.amount !== expectedAmount;
+
+        if (!needsUpdate) return inv;
+
+        const updatedInv: Invoice = {
+          ...inv,
+          originalAmount: baseOriginal,
+          creditNoteDiscount: expectedDiscount,
+          amount: expectedAmount,
+          ...(expectedAmount === 0 && !inv.paid
+            ? { paid: true, paidAmount: 0, paymentDate: matchingNotes[0]?.date || systemDate }
+            : {})
+        };
+        changedInvoices.push(updatedInv);
+        return updatedInv;
+      } else if (currentDiscount > 0 || inv.originalAmount !== undefined) {
+        const restoredInv: Invoice = {
+          ...inv,
+          amount: baseOriginal,
+          originalAmount: undefined,
+          creditNoteDiscount: undefined,
+          ...(inv.paid && inv.paidAmount === 0
+            ? { paid: false, paidAmount: undefined, paymentDate: undefined }
+            : {})
+        };
+        changedInvoices.push(restoredInv);
+        return restoredInv;
+      }
+
+      return inv;
+    });
+
+    if (changedInvoices.length > 0) {
+      setInvoices(nextInvoices);
+      localStorage.setItem('pagos_app_invoices', JSON.stringify(nextInvoices));
+      changedInvoices.forEach((u) => syncInvoiceToCloud(u));
+    }
+  }, [invoicesSyncedFromCloud, creditNotesSyncedFromCloud, invoices, creditNotes, systemDate]);
+
+  // Recalculate invoice net amount based on associated Credit Notes
+  const recalculateInvoicesForCreditNotes = (
+    affectedNotes: CreditNote[],
+    nextCreditNotes: CreditNote[]
+  ) => {
+    const changedInvoices: Invoice[] = [];
+    const nextInvoices = invoices.map((inv) => {
+      const isAffected =
+        affectedNotes.some((n) => doesCreditNoteMatchInvoice(n, inv)) ||
+        (typeof inv.creditNoteDiscount === 'number' && inv.creditNoteDiscount > 0);
+
+      if (!isAffected) return inv;
+
+      const matchingNotes = nextCreditNotes.filter((cn) => doesCreditNoteMatchInvoice(cn, inv));
+      const totalDiscount = matchingNotes.reduce((sum, cn) => sum + (cn.totalAmount || 0), 0);
+      const baseOriginal = inv.originalAmount ?? (inv.amount + (inv.creditNoteDiscount || 0));
+
+      if (totalDiscount > 0) {
+        const nextAmount = Math.max(0, baseOriginal - totalDiscount);
+        const updatedInv: Invoice = {
+          ...inv,
+          originalAmount: baseOriginal,
+          creditNoteDiscount: totalDiscount,
+          amount: nextAmount,
+          ...(nextAmount === 0 && !inv.paid
+            ? { paid: true, paidAmount: 0, paymentDate: matchingNotes[0]?.date || systemDate }
+            : {})
+        };
+        changedInvoices.push(updatedInv);
+        return updatedInv;
+      } else {
+        // Restore original amount and strip creditNoteDiscount & originalAmount completely
+        const restoredInv: Invoice = {
+          ...inv,
+          amount: baseOriginal,
+          originalAmount: undefined,
+          creditNoteDiscount: undefined,
+          ...(inv.paid && inv.paidAmount === 0
+            ? { paid: false, paidAmount: undefined, paymentDate: undefined }
+            : {})
+        };
+        changedInvoices.push(restoredInv);
+        return restoredInv;
+      }
+    });
+
+    if (changedInvoices.length > 0) {
+      setInvoices(nextInvoices);
+      localStorage.setItem('pagos_app_invoices', JSON.stringify(nextInvoices));
+      changedInvoices.forEach((u) => syncInvoiceToCloud(u));
+    }
+  };
+
+  // Credit Notes handlers
+  const handleAddCreditNote = (newCn: Omit<CreditNote, 'id'>) => {
+    const cnToAdd: CreditNote = {
+      ...newCn,
+      id: `nc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+    };
+    const nextList = [cnToAdd, ...creditNotes];
+    setCreditNotes(nextList);
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
+    syncCreditNoteToCloud(cnToAdd);
+    recalculateInvoicesForCreditNotes([cnToAdd], nextList);
+  };
+
+  const handleEditCreditNote = (updatedCn: CreditNote) => {
+    const existing = creditNotes.find((cn) => cn.id === updatedCn.id);
+    const nextList = creditNotes.map((cn) => (cn.id === updatedCn.id ? updatedCn : cn));
+    setCreditNotes(nextList);
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
+    syncCreditNoteToCloud(updatedCn);
+    recalculateInvoicesForCreditNotes(
+      existing ? [existing, updatedCn] : [updatedCn],
+      nextList
+    );
+  };
+
+  const handleDeleteCreditNote = (id: string) => {
+    const target = creditNotes.find((cn) => cn.id === id);
+    const nextList = creditNotes.filter((cn) => cn.id !== id);
+    setCreditNotes(nextList);
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
+    removeCreditNoteFromCloud(id);
+    recalculateInvoicesForCreditNotes(target ? [target] : [], nextList);
   };
   
   // Tab 1: Registrar nueva factura
@@ -1027,6 +1267,21 @@ export default function App() {
                 </button>
               )}
 
+              {hasTabPermission('registrar-nota-credito') && (
+                <button
+                  id="sidebar-tab-registrar-nota-credito"
+                  onClick={() => setCurrentTab('registrar-nota-credito')}
+                  className={`w-full flex items-center gap-3 p-3 rounded-xl text-xs font-bold transition-all duration-150 cursor-pointer ${
+                    currentTab === 'registrar-nota-credito'
+                      ? 'bg-[#0f172a] text-white shadow-md'
+                      : 'text-slate-900 hover:bg-amber-600/30 hover:text-slate-950'
+                  }`}
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Registrar ND Crédito</span>
+                </button>
+              )}
+
               {hasTabPermission('registrar-pagos') && (
                 <button
                   id="sidebar-tab-registrar-pagos"
@@ -1123,6 +1378,21 @@ export default function App() {
                 >
                   <FileText className="w-4 h-4" />
                   <span>Cristian</span>
+                </button>
+              )}
+
+              {hasTabPermission('notas-credito') && (
+                <button
+                  id="sidebar-tab-notas-credito"
+                  onClick={() => setCurrentTab('notas-credito')}
+                  className={`w-full flex items-center gap-3 p-3 rounded-xl text-xs font-bold transition-all duration-150 cursor-pointer ${
+                    currentTab === 'notas-credito'
+                      ? 'bg-[#0f172a] text-white shadow-md'
+                      : 'text-slate-900 hover:bg-amber-600/30 hover:text-slate-950'
+                  }`}
+                >
+                  <FileMinus2 className="w-4 h-4" />
+                  <span>Notas de Crédito</span>
                 </button>
               )}
 
@@ -1328,12 +1598,14 @@ export default function App() {
                     {[
                       { id: 'registrar-factura', label: 'Registrar Factura', icon: PlusCircle },
                       { id: 'registrar-remision', label: 'Registrar Remisión', icon: PlusCircle },
+                      { id: 'registrar-nota-credito', label: 'Registrar ND Crédito', icon: PlusCircle },
                       { id: 'registrar-pagos', label: 'Registrar Pagos', icon: PlusCircle },
                       { id: 'cobro-movil', label: 'Cobro Repartidor (Móvil)', icon: PlusCircle },
                       { id: 'facturas-pendientes', label: 'Facturas Pendientes', icon: Clock },
                       { id: 'facturas', label: 'Facturas (Gral.)', icon: FileText },
                       { id: 'otras-facturas', label: 'Otras Facturas', icon: FileText },
                       { id: 'cristian-facturas', label: 'Cristian', icon: FileText },
+                      { id: 'notas-credito', label: 'Notas de Crédito', icon: FileMinus2 },
                       { id: 'clientes', label: 'Clientes', icon: Users },
                     ].filter(tab => hasTabPermission(tab.id)).map((tab) => {
                       const TabIcon = tab.icon;
@@ -1431,6 +1703,28 @@ export default function App() {
                 onAddInvoice={handleAddInvoice} 
                 systemDate={systemDate} 
                 clients={clients}
+              />
+            )}
+
+            {currentTab === 'registrar-nota-credito' && (
+              <RegistrarNotaCredito
+                onAddCreditNote={handleAddCreditNote}
+                onNavigateToList={() => setCurrentTab('notas-credito')}
+                invoices={invoices}
+                clients={clients}
+                systemDate={systemDate}
+              />
+            )}
+
+            {currentTab === 'notas-credito' && (
+              <NotasCreditoList
+                creditNotes={creditNotes}
+                invoices={invoices}
+                clients={clients}
+                systemDate={systemDate}
+                onDeleteCreditNote={handleDeleteCreditNote}
+                onEditCreditNote={handleEditCreditNote}
+                onNavigateToRegister={() => setCurrentTab('registrar-nota-credito')}
               />
             )}
 
@@ -1556,6 +1850,7 @@ export default function App() {
         isOpen={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
         invoices={invoices}
+        creditNotes={creditNotes}
         clients={clients}
         settings={settings}
         systemDate={systemDate}
@@ -1563,6 +1858,10 @@ export default function App() {
           if (payload.invoices && Array.isArray(payload.invoices)) {
             setInvoices(payload.invoices);
             payload.invoices.forEach(inv => syncInvoiceToCloud(inv));
+          }
+          if (payload.creditNotes && Array.isArray(payload.creditNotes)) {
+            setCreditNotes(payload.creditNotes);
+            payload.creditNotes.forEach(cn => syncCreditNoteToCloud(cn));
           }
           if (payload.clients && Array.isArray(payload.clients)) {
             setClients(payload.clients);

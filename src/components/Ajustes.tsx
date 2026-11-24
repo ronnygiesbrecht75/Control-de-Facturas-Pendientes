@@ -379,12 +379,14 @@ export default function Ajustes({
         permissions: {
           'registrar-factura': true,
           'registrar-remision': true,
+          'registrar-nota-credito': true,
           'registrar-pagos': true,
           'cobro-movil': true,
           'facturas-pendientes': true,
           'facturas': true,
           'otras-facturas': true,
           'cristian-facturas': true,
+          'notas-credito': true,
           'clientes': true,
           'ajustes': true,
         }

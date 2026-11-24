@@ -144,7 +144,12 @@ const FacturaRow = ({
 
       {/* Monto Facturado */}
       <div className="py-1 px-3 flex-[1.2] min-w-[130px] text-right font-mono font-bold text-slate-900 dark:text-slate-100 text-xs whitespace-nowrap">
-        {formatPYG(inv.amount)}
+        <div>{formatPYG(inv.amount)}</div>
+        {inv.creditNoteDiscount && inv.creditNoteDiscount > 0 ? (
+          <div className="text-[9px] font-semibold text-amber-700 dark:text-amber-400 leading-none">
+            NC -{formatPYG(inv.creditNoteDiscount)}
+          </div>
+        ) : null}
       </div>
 
       {/* F. Emisión */}

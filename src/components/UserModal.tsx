@@ -45,12 +45,14 @@ export default function UserModal({
       setPermissions({
         'registrar-factura': false,
         'registrar-remision': false,
+        'registrar-nota-credito': false,
         'registrar-pagos': false,
         'cobro-movil': true,
         'facturas-pendientes': true,
         'facturas': false,
         'otras-facturas': false,
         'cristian-facturas': false,
+        'notas-credito': false,
         'clientes': false,
         'ajustes': false
       });
@@ -75,12 +77,14 @@ export default function UserModal({
     setPermissions({
       'registrar-factura': false,
       'registrar-remision': false,
+      'registrar-nota-credito': false,
       'registrar-pagos': false,
       'cobro-movil': false,
       'facturas-pendientes': false,
       'facturas': false,
       'otras-facturas': false,
       'cristian-facturas': false,
+      'notas-credito': false,
       'clientes': false,
       'ajustes': false
     });

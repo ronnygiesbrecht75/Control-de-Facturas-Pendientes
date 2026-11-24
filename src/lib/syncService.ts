@@ -17,7 +17,7 @@ import {
   enableNetwork,
   writeBatch
 } from './firebase';
-import { Invoice, Client, UserSettings, UserAccount, AppLicense, LicenseValidationResult } from '../types';
+import { Invoice, CreditNote, Client, UserSettings, UserAccount, AppLicense, LicenseValidationResult } from '../types';
 
 // Helper to remove undefined fields which Firestore rejects
 function sanitizeData<T extends object>(data: T): Record<string, any> {
@@ -52,7 +52,7 @@ export function subscribeInvoices(onUpdate: (invoices: Invoice[]) => void) {
 export async function syncInvoiceToCloud(invoice: Invoice) {
   try {
     const docRef = doc(db, 'invoices', invoice.id);
-    await setDoc(docRef, sanitizeData(invoice), { merge: true });
+    await setDoc(docRef, sanitizeData(invoice));
   } catch (e) {
     console.error('Failed to sync invoice to cloud:', e);
   }
@@ -74,6 +74,48 @@ export async function removeAllInvoicesFromCloud() {
     await Promise.all(promises);
   } catch (e) {
     console.error('Failed to clear all invoices from cloud:', e);
+  }
+}
+
+// 1B. CREDIT NOTES SYNC
+export function subscribeCreditNotes(onUpdate: (creditNotes: CreditNote[]) => void) {
+  const creditNotesRef = collection(db, 'creditNotes');
+  return onSnapshot(creditNotesRef, (snapshot) => {
+    const list: CreditNote[] = [];
+    snapshot.forEach((docSnap) => {
+      list.push(docSnap.data() as CreditNote);
+    });
+    onUpdate(list);
+  }, (err) => {
+    console.error('Error listening to creditNotes in Firestore:', err);
+  });
+}
+
+export async function syncCreditNoteToCloud(creditNote: CreditNote) {
+  try {
+    const docRef = doc(db, 'creditNotes', creditNote.id);
+    await setDoc(docRef, sanitizeData(creditNote));
+  } catch (e) {
+    console.error('Failed to sync creditNote to cloud:', e);
+  }
+}
+
+export async function removeCreditNoteFromCloud(id: string) {
+  try {
+    const docRef = doc(db, 'creditNotes', id);
+    await deleteDoc(docRef);
+  } catch (e) {
+    console.error('Failed to remove creditNote from cloud:', e);
+  }
+}
+
+export async function removeAllCreditNotesFromCloud() {
+  try {
+    const snapshot = await getDocs(collection(db, 'creditNotes'));
+    const promises = snapshot.docs.map((d) => deleteDoc(d.ref));
+    await Promise.all(promises);
+  } catch (e) {
+    console.error('Failed to clear all creditNotes from cloud:', e);
   }
 }
 

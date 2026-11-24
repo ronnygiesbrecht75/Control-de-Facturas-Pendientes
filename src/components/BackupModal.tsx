@@ -22,7 +22,7 @@ import {
   Layers,
   LogOut
 } from 'lucide-react';
-import { Invoice, Client, UserSettings } from '../types';
+import { Invoice, CreditNote, Client, UserSettings } from '../types';
 import { exportBackup, createBackupPayload } from '../utils/exportHelpers';
 import { 
   initAuth, 
@@ -42,16 +42,18 @@ interface BackupModalProps {
   isOpen: boolean;
   onClose: () => void;
   invoices: Invoice[];
+  creditNotes?: CreditNote[];
   clients: Client[];
   settings: UserSettings;
   systemDate: string;
-  onRestoreBackup: (payload: { invoices: Invoice[]; settings?: any; clients?: Client[] }) => void;
+  onRestoreBackup: (payload: { invoices: Invoice[]; creditNotes?: CreditNote[]; settings?: any; clients?: Client[] }) => void;
 }
 
 export default function BackupModal({
   isOpen,
   onClose,
   invoices,
+  creditNotes = [],
   clients,
   settings,
   systemDate,
@@ -178,7 +180,7 @@ export default function BackupModal({
   const handleUploadBackupToDrive = async () => {
     setIsUploadingDrive(true);
     try {
-      const payload = createBackupPayload(invoices, settings, clients, systemDate);
+      const payload = createBackupPayload(invoices, settings, clients, systemDate, creditNotes);
       const uploaded = await uploadBackupToGoogleDrive(payload);
       showToast('success', `¡Copia guardada con éxito en Google Drive (${uploaded.name})!`);
       await fetchDriveBackups();
@@ -563,7 +565,7 @@ export default function BackupModal({
                   <button
                     id="backup-download-btn"
                     onClick={() => {
-                      exportBackup(invoices, settings, clients);
+                      exportBackup(invoices, settings, clients, creditNotes);
                       showToast('success', '¡Archivo de respaldo descargado en tu equipo!');
                     }}
                     className="w-full py-2.5 bg-slate-900 hover:bg-slate-950 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"

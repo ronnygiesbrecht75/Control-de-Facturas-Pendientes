@@ -110,6 +110,9 @@ export default function EditInvoiceModal({
       caja: cleanCaja,
       numero: cleanNumero,
       amount,
+      ...(invoice.creditNoteDiscount && invoice.creditNoteDiscount > 0 && amount !== invoice.amount
+        ? { originalAmount: amount + invoice.creditNoteDiscount }
+        : {}),
       invoiceDate,
       terms: isRemision ? 0 : (terms || 0),
       paid,

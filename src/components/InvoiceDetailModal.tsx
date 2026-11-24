@@ -187,6 +187,11 @@ export default function InvoiceDetailModal({
               <p className="text-lg sm:text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">
                 {formatPYG(invoice.amount)}
               </p>
+              {invoice.creditNoteDiscount && invoice.creditNoteDiscount > 0 ? (
+                <p className="text-[10px] font-mono font-semibold text-amber-700 dark:text-amber-400 mt-1">
+                  Orig. {formatPYG(invoice.originalAmount ?? invoice.amount + invoice.creditNoteDiscount)} · Desc. NC -{formatPYG(invoice.creditNoteDiscount)}
+                </p>
+              ) : null}
             </div>
 
             {/* Monto Pagado */}

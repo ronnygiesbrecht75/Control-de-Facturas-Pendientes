@@ -8,12 +8,14 @@ import { UserAccount, UserPermissions } from '../types';
 export const allPermissionsTrue: UserPermissions = {
   'registrar-factura': true,
   'registrar-remision': true,
+  'registrar-nota-credito': true,
   'registrar-pagos': true,
   'cobro-movil': true,
   'facturas-pendientes': true,
   'facturas': true,
   'otras-facturas': true,
   'cristian-facturas': true,
+  'notas-credito': true,
   'clientes': true,
   'ajustes': true
 };
@@ -21,12 +23,14 @@ export const allPermissionsTrue: UserPermissions = {
 export const TAB_LABELS: Record<keyof UserPermissions, string> = {
   'registrar-factura': 'Registrar Facturas',
   'registrar-remision': 'Registrar Remisión',
+  'registrar-nota-credito': 'Registrar ND Crédito',
   'registrar-pagos': 'Registrar Pagos',
   'cobro-movil': 'Cobro Repartidor (Móvil)',
   'facturas-pendientes': 'Facturas Pendientes',
   'facturas': 'Facturas Generales',
   'otras-facturas': 'Otras Facturas',
   'cristian-facturas': 'Cristian',
+  'notas-credito': 'Notas de Crédito',
   'clientes': 'Clientes',
   'ajustes': 'Ajustes'
 };
@@ -64,12 +68,14 @@ export const initialUsers: UserAccount[] = [
     permissions: {
       'registrar-factura': false,
       'registrar-remision': false,
+      'registrar-nota-credito': false,
       'registrar-pagos': false,
       'cobro-movil': true,
       'facturas-pendientes': true,
       'facturas': false,
       'otras-facturas': false,
       'cristian-facturas': false,
+      'notas-credito': false,
       'clientes': false,
       'ajustes': false
     },
