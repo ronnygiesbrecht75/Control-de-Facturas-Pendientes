@@ -4,36 +4,39 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Database, 
-  X, 
-  Download, 
-  FolderOpen, 
-  Cloud, 
-  CloudUpload, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertCircle, 
-  Trash2, 
+import {
+  Database,
+  X,
+  Download,
+  FolderOpen,
+  Cloud,
+  CloudUpload,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Trash2,
   HardDrive,
-  ExternalLink,
   ShieldCheck,
   Calendar,
   Layers,
   LogOut
 } from 'lucide-react';
 import { Invoice, CreditNote, Client, UserSettings } from '../types';
-import { exportBackup, createBackupPayload } from '../utils/exportHelpers';
-import { 
-  initAuth, 
-  googleSignIn, 
-  googleSignOut, 
+import {
+  createSafeBusinessBackupPayload,
+  parseAndValidateBackupJson
+} from '../utils/exportHelpers';
+import { BackupTrackerState } from '../utils/backupService';
+import {
+  initAuth,
+  googleSignIn,
+  googleSignOut,
   getAccessToken,
-  uploadBackupToGoogleDrive, 
-  listGoogleDriveBackups, 
-  downloadBackupContentFromDrive, 
+  uploadBackupToGoogleDrive,
+  listGoogleDriveBackups,
+  downloadBackupContentFromDrive,
   deleteBackupFromDrive,
-  DriveBackupFile 
+  DriveBackupFile
 } from '../lib/googleDriveService';
 import ConfirmModal from './ConfirmModal';
 import { User } from 'firebase/auth';
@@ -46,7 +49,16 @@ interface BackupModalProps {
   clients: Client[];
   settings: UserSettings;
   systemDate: string;
-  onRestoreBackup: (payload: { invoices: Invoice[]; creditNotes?: CreditNote[]; settings?: any; clients?: Client[] }) => void;
+  backupState?: BackupTrackerState;
+  onRestoreBackup: (payload: {
+    invoices: Invoice[];
+    creditNotes?: CreditNote[];
+    settings?: any;
+    clients?: Client[];
+  }) => void | Promise<void>;
+  onExportManualBackup?: () => Promise<{ exported: boolean; filePath?: string }>;
+  onRunDailyBackupNow?: () => Promise<{ jsonSaved: boolean; excelSavedCount: number; usedDir: string }>;
+  onMarkDriveBackupDone?: () => void;
 }
 
 export default function BackupModal({
@@ -55,9 +67,12 @@ export default function BackupModal({
   invoices,
   creditNotes = [],
   clients,
-  settings,
   systemDate,
-  onRestoreBackup
+  backupState,
+  onRestoreBackup,
+  onExportManualBackup,
+  onRunDailyBackupNow,
+  onMarkDriveBackupDone
 }: BackupModalProps) {
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>('cloud');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -71,9 +86,10 @@ export default function BackupModal({
   const [driveBackups, setDriveBackups] = useState<DriveBackupFile[]>([]);
   const [isLoadingDrive, setIsLoadingDrive] = useState<boolean>(false);
   const [isUploadingDrive, setIsUploadingDrive] = useState<boolean>(false);
+  const [isRunningDailyNow, setIsRunningDailyNow] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error' | 'info'; msg: string } | null>(null);
 
-  // Confirmation Modal state for destructive operations (MANDATORY per skill)
+  // Confirmation Modal state for destructive operations
   const [confirmConfig, setConfirmConfig] = useState<{
     isOpen: boolean;
     title: string;
@@ -90,7 +106,6 @@ export default function BackupModal({
     action: () => {}
   });
 
-  // Check auth state on mount
   useEffect(() => {
     if (!isOpen) return;
 
@@ -107,8 +122,7 @@ export default function BackupModal({
       }
     );
 
-    // Initial token check in case already cached
-    getAccessToken().then(token => {
+    getAccessToken().then((token) => {
       if (token) {
         setHasToken(true);
         fetchDriveBackups();
@@ -123,8 +137,8 @@ export default function BackupModal({
   const showToast = (type: 'success' | 'error' | 'info', msg: string) => {
     setNotice({ type, msg });
     setTimeout(() => {
-      setNotice(prev => (prev?.msg === msg ? null : prev));
-    }, 4500);
+      setNotice((prev) => (prev?.msg === msg ? null : prev));
+    }, 5000);
   };
 
   const handleGoogleLogin = async () => {
@@ -137,7 +151,6 @@ export default function BackupModal({
         showToast('success', `¡Conectado exitosamente como ${result.user.email}!`);
         await fetchDriveBackups();
       } else {
-        // User closed or dismissed the popup window
         showToast('info', 'Inicio de sesión cancelado o ventana cerrada.');
       }
     } catch (err: any) {
@@ -159,7 +172,7 @@ export default function BackupModal({
       setHasToken(false);
       setDriveBackups([]);
       showToast('success', 'Sesión de Google cerrada.');
-    } catch (err: any) {
+    } catch {
       showToast('error', 'Error al desconectar la cuenta.');
     }
   };
@@ -171,7 +184,6 @@ export default function BackupModal({
       setDriveBackups(list);
     } catch (err: any) {
       console.error('Error listing Drive backups:', err);
-      // Don't show toast if simply not signed in yet
     } finally {
       setIsLoadingDrive(false);
     }
@@ -180,8 +192,10 @@ export default function BackupModal({
   const handleUploadBackupToDrive = async () => {
     setIsUploadingDrive(true);
     try {
-      const payload = createBackupPayload(invoices, settings, clients, systemDate, creditNotes);
+      // Safe business payload without local passwords or tokens
+      const payload = createSafeBusinessBackupPayload(invoices, clients, creditNotes, systemDate);
       const uploaded = await uploadBackupToGoogleDrive(payload);
+      onMarkDriveBackupDone?.();
       showToast('success', `¡Copia guardada con éxito en Google Drive (${uploaded.name})!`);
       await fetchDriveBackups();
     } catch (err: any) {
@@ -192,22 +206,26 @@ export default function BackupModal({
     }
   };
 
-  // User Confirmation prior to restoring from Drive (Destructive: overwrites local data)
+  // User Confirmation prior to restoring from Drive
   const promptRestoreFromDrive = (file: DriveBackupFile) => {
     setConfirmConfig({
       isOpen: true,
       title: '¿Restaurar copia de seguridad desde Google Drive?',
-      message: `Se cargarán los datos de "${file.name}" creados el ${new Date(file.createdTime).toLocaleString()}. Los datos actuales que no hayan sido respaldados serán reemplazados por los de esta copia. ¿Desea continuar?`,
+      message: `Esto reemplazará todos los datos actuales con "${file.name}" (${new Date(file.createdTime).toLocaleString()}). ¿Desea continuar?`,
       variant: 'warning',
       confirmText: 'Sí, Restaurar Datos',
       action: async () => {
         try {
-          const payload = await downloadBackupContentFromDrive(file.id);
-          if (payload && Array.isArray(payload.invoices)) {
-            onRestoreBackup(payload);
+          const raw = await downloadBackupContentFromDrive(file.id);
+          if (raw && Array.isArray(raw.invoices)) {
+            await onRestoreBackup({
+              invoices: raw.invoices,
+              creditNotes: Array.isArray(raw.creditNotes) ? raw.creditNotes : [],
+              clients: Array.isArray(raw.clients) ? raw.clients : undefined
+            });
             showToast('success', '¡Copia de seguridad restaurada correctamente desde Google Drive!');
           } else {
-            showToast('error', 'El archivo no contiene un formato de respaldo válido.');
+            showToast('error', 'Archivo inválido');
           }
         } catch (e: any) {
           showToast('error', e?.message || 'Error al descargar la copia desde Google Drive.');
@@ -216,7 +234,7 @@ export default function BackupModal({
     });
   };
 
-  // User Confirmation prior to deleting from Drive (Destructive: deletes file from Drive)
+  // User Confirmation prior to deleting from Drive
   const promptDeleteFromDrive = (file: DriveBackupFile) => {
     setConfirmConfig({
       isOpen: true,
@@ -227,7 +245,7 @@ export default function BackupModal({
       action: async () => {
         try {
           await deleteBackupFromDrive(file.id);
-          setDriveBackups(prev => prev.filter(b => b.id !== file.id));
+          setDriveBackups((prev) => prev.filter((b) => b.id !== file.id));
           showToast('success', 'Copia eliminada de Google Drive.');
         } catch (e: any) {
           showToast('error', e?.message || 'Error al eliminar el archivo.');
@@ -236,7 +254,7 @@ export default function BackupModal({
     });
   };
 
-  // Local Import logic
+  // Local Import logic with strict validation
   const handleImportLocalFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -244,29 +262,55 @@ export default function BackupModal({
     const file = files[0];
     const reader = new FileReader();
     reader.onload = (event) => {
-      try {
-        const payload = JSON.parse(event.target?.result as string);
-        if (payload && Array.isArray(payload.invoices)) {
-          setConfirmConfig({
-            isOpen: true,
-            title: '¿Restaurar copia de archivo local?',
-            message: `Se encontraron ${payload.invoices.length} facturas en "${file.name}". Esta acción reemplazará los datos actuales por los del archivo.`,
-            variant: 'warning',
-            confirmText: 'Restaurar Ahora',
-            action: () => {
-              onRestoreBackup(payload);
-              showToast('success', '¡Copia de seguridad local restaurada exitosamente!');
-            }
-          });
-        } else {
-          showToast('error', 'Formato de archivo inválido. Revise su respaldo.');
-        }
-      } catch (err) {
-        showToast('error', 'Error al leer el archivo JSON.');
+      const parsed = parseAndValidateBackupJson(String(event.target?.result || ''));
+      if (!parsed.valid || !parsed.payload) {
+        showToast('error', 'Archivo inválido');
+        return;
       }
+
+      const payload = parsed.payload;
+      setConfirmConfig({
+        isOpen: true,
+        title: '¿Restaurar copia de archivo local?',
+        message: `Esto reemplazará todos los datos actuales por los de "${file.name}" (${payload.invoices.length} facturas).`,
+        variant: 'warning',
+        confirmText: 'Restaurar Ahora',
+        action: async () => {
+          await onRestoreBackup(payload);
+          showToast('success', '¡Copia de seguridad local restaurada exitosamente!');
+        }
+      });
     };
     reader.readAsText(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleManualExportClick = async () => {
+    if (!onExportManualBackup) return;
+    const res = await onExportManualBackup();
+    if (res.exported) {
+      showToast(
+        'success',
+        res.filePath
+          ? `¡Copia guardada en: ${res.filePath}!`
+          : '¡Archivo de respaldo descargado en tu equipo!'
+      );
+    }
+  };
+
+  const handleRunDailyClick = async () => {
+    if (!onRunDailyBackupNow) return;
+    setIsRunningDailyNow(true);
+    try {
+      const res = await onRunDailyBackupNow();
+      if (res.jsonSaved) {
+        const excelPart =
+          res.excelSavedCount > 0 ? ` + ${res.excelSavedCount} planilla(s) Excel (.csv)` : '';
+        showToast('success', `Copia diaria${excelPart} guardada en: ${res.usedDir}`);
+      }
+    } finally {
+      setIsRunningDailyNow(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -283,11 +327,11 @@ export default function BackupModal({
               </div>
               <div>
                 <h3 className="font-bold text-base font-display">Copias de Seguridad y Resguardo</h3>
-                <p className="text-xs text-slate-500">Google Drive en la nube y archivos locales</p>
+                <p className="text-xs text-slate-500">4 capas de protección · Nube, copia diaria, Excel y manual</p>
               </div>
             </div>
-            <button 
-              onClick={onClose} 
+            <button
+              onClick={onClose}
               className="p-1.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
               title="Cerrar"
             >
@@ -320,7 +364,7 @@ export default function BackupModal({
               }`}
             >
               <HardDrive className="w-4 h-4" />
-              Archivo Local (.json)
+              Archivo Local y Copia Diaria
             </button>
           </div>
 
@@ -328,19 +372,23 @@ export default function BackupModal({
           <div className="p-6 overflow-y-auto space-y-5 flex-1">
             {/* Global Notice Toast */}
             {notice && (
-              <div className={`p-3 text-xs rounded-xl border flex items-center gap-2.5 animate-fade-in ${
-                notice.type === 'success'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                  : notice.type === 'info'
-                  ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-                  : 'bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800'
-              }`}>
+              <div
+                className={`p-3 text-xs rounded-xl border flex items-center gap-2.5 animate-fade-in ${
+                  notice.type === 'success'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                    : notice.type === 'info'
+                    ? 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                    : 'bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800'
+                }`}
+              >
                 {notice.type === 'success' ? (
                   <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-600 dark:text-emerald-400" />
                 ) : (
-                  <AlertCircle className={`w-4 h-4 flex-shrink-0 ${
-                    notice.type === 'info' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
-                  }`} />
+                  <AlertCircle
+                    className={`w-4 h-4 flex-shrink-0 ${
+                      notice.type === 'info' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  />
                 )}
                 <span className="font-medium">{notice.msg}</span>
               </div>
@@ -349,15 +397,14 @@ export default function BackupModal({
             {/* TAB 1: GOOGLE DRIVE CLOUD */}
             {activeTab === 'cloud' && (
               <div className="space-y-4">
-                {/* Google Connection Card */}
                 <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-300/60 dark:border-amber-600/40">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       {googleUser?.photoURL ? (
-                        <img 
-                          src={googleUser.photoURL} 
-                          alt="Foto de perfil de Google" 
-                          className="w-10 h-10 rounded-full border border-amber-400 object-cover" 
+                        <img
+                          src={googleUser.photoURL}
+                          alt="Foto de perfil de Google"
+                          className="w-10 h-10 rounded-full border border-amber-400 object-cover"
                         />
                       ) : (
                         <div className="w-10 h-10 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center font-bold text-sm">
@@ -392,37 +439,27 @@ export default function BackupModal({
                           Desconectar
                         </button>
                       ) : (
-                        /* Official Sign-In With Google Button Specification */
                         <button
                           onClick={handleGoogleLogin}
                           disabled={isLoggingIn}
                           className="gsi-material-button inline-flex items-center gap-2 px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                         >
-                          <div className="w-4 h-4 flex items-center justify-center flex-shrink-0">
-                            <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" style={{ display: 'block', width: '100%', height: '100%' }}>
-                              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                              <path fill="none" d="M0 0h48v48H0z"></path>
-                            </svg>
-                          </div>
                           <span>{isLoggingIn ? 'Conectando...' : 'Conectar con Google'}</span>
                         </button>
                       )}
                     </div>
                   </div>
 
-                  {/* Feature description / assurances */}
                   <div className="mt-3 pt-3 border-t border-amber-200/50 dark:border-amber-800/40 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
                     <p className="flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
-                      <span><strong>No borra ningún dispositivo</strong>: Almacena copias de seguridad fechadas en una carpeta propia de tu Google Drive.</span>
+                      <span>
+                        <strong>Copia segura:</strong> Solo guarda datos del negocio (sin contraseñas ni claves).
+                      </span>
                     </p>
                   </div>
                 </div>
 
-                {/* Cloud Actions */}
                 {hasToken ? (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-3">
@@ -454,15 +491,11 @@ export default function BackupModal({
                       </button>
                     </div>
 
-                    {/* Backups List from Google Drive */}
                     <div className="space-y-2">
                       <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
                         <span className="flex items-center gap-1.5">
                           <Layers className="w-3.5 h-3.5 text-amber-500" />
                           Copias guardadas en Google Drive ({driveBackups.length})
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-normal">
-                          Carpeta: "Control de Pagos - Copias de Seguridad"
                         </span>
                       </div>
 
@@ -479,12 +512,15 @@ export default function BackupModal({
                         </div>
                       ) : (
                         <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
-                          {driveBackups.map(file => {
+                          {driveBackups.map((file) => {
                             const date = new Date(file.createdTime);
-                            const formattedDate = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                            const formattedDate =
+                              date.toLocaleDateString() +
+                              ' ' +
+                              date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                             return (
-                              <div 
-                                key={file.id} 
+                              <div
+                                key={file.id}
                                 className="p-3 hover:bg-slate-50 dark:hover:bg-slate-900/60 transition-colors flex items-center justify-between gap-3 text-xs"
                               >
                                 <div className="min-w-0 flex-1">
@@ -531,10 +567,10 @@ export default function BackupModal({
                     <Cloud className="w-10 h-10 text-amber-500 mx-auto" />
                     <div className="space-y-1">
                       <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
-                        Guarda tus copias de seguridad de forma automática y segura
+                        Guarda tus copias de seguridad en tu Google Drive
                       </h4>
                       <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                        Al conectar tu cuenta de Google, tus facturas, cobros y clientes se guardarán en una carpeta protegida en Google Drive.
+                        Al conectar tu cuenta de Google, tus facturas, notas de crédito y clientes se guardarán en tu carpeta de Google Drive.
                       </p>
                     </div>
                     <button
@@ -550,28 +586,52 @@ export default function BackupModal({
               </div>
             )}
 
-            {/* TAB 2: ARCHIVO LOCAL (.JSON) */}
+            {/* TAB 2: ARCHIVO LOCAL (.JSON) Y COPIA DIARIA */}
             {activeTab === 'local' && (
               <div className="space-y-4">
+                {onRunDailyBackupNow && (
+                  <div className="p-4 bg-amber-50/70 dark:bg-amber-950/20 rounded-2xl border border-amber-200 dark:border-amber-800/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+                        <HardDrive className="w-4 h-4 text-amber-500" />
+                        <h4>Copia diaria automática (.json + Excel)</h4>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500">Últimas 14</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Carpeta actual:{' '}
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {backupState?.backupDir || backupState?.defaultBackupsPath || 'Por defecto'}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleRunDailyClick}
+                      disabled={isRunningDailyNow}
+                      className="w-full py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-slate-100 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-amber-500 ${isRunningDailyNow ? 'animate-spin' : ''}`} />
+                      <span>{isRunningDailyNow ? 'Generando...' : 'Hacer una copia ahora'}</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Action 1: Export Local File */}
                 <div className="p-4 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
                     <Download className="w-4 h-4 text-amber-500" />
-                    <h4>1. Descargar copia de seguridad en este dispositivo</h4>
+                    <h4>1. Exportar copia manual (.json)</h4>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Descarga un archivo <code className="px-1 py-0.5 bg-slate-200 dark:bg-slate-800 rounded font-mono text-[10px]">.json</code> con todas las facturas, clientes, usuarios y configuraciones para guardarlo en una memoria USB o disco local.
+                    Guarda solo los datos del negocio (facturas, notas de crédito y clientes), sin contraseñas ni tokens. En el celular puedes elegir Google Drive.
                   </p>
                   <button
                     id="backup-download-btn"
-                    onClick={() => {
-                      exportBackup(invoices, settings, clients, creditNotes);
-                      showToast('success', '¡Archivo de respaldo descargado en tu equipo!');
-                    }}
+                    onClick={handleManualExportClick}
                     className="w-full py-2.5 bg-slate-900 hover:bg-slate-950 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    Descargar Respaldo Local (.json)
+                    Exportar Copia (.json)
                   </button>
                 </div>
 
@@ -582,7 +642,7 @@ export default function BackupModal({
                     <h4>2. Restaurar copia desde archivo local</h4>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Selecciona un archivo <code className="px-1 py-0.5 bg-slate-200 dark:bg-slate-800 rounded font-mono text-[10px]">.json</code> previamente guardado para restaurar los datos en el sistema.
+                    Selecciona un archivo <code className="px-1 py-0.5 bg-slate-200 dark:bg-slate-800 rounded font-mono text-[10px]">.json</code> previamente guardado para restaurar los datos en el sistema y sincronizarlos con la nube.
                   </p>
 
                   <input
@@ -611,7 +671,7 @@ export default function BackupModal({
           <div className="px-6 py-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
             <span className="text-[11px] text-slate-500 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              Tus datos están protegidos y cifrados
+              Sin contraseñas ni credenciales en las copias
             </span>
             <button
               onClick={onClose}
@@ -623,7 +683,7 @@ export default function BackupModal({
         </div>
       </div>
 
-      {/* Confirmation Modal for Destructive Operations (MANDATORY per skill) */}
+      {/* Confirmation Modal */}
       <ConfirmModal
         isOpen={confirmConfig.isOpen}
         title={confirmConfig.title}
@@ -632,7 +692,7 @@ export default function BackupModal({
         confirmText={confirmConfig.confirmText}
         cancelText="Cancelar"
         onConfirm={confirmConfig.action}
-        onClose={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
+        onClose={() => setConfirmConfig((prev) => ({ ...prev, isOpen: false }))}
       />
     </>
   );

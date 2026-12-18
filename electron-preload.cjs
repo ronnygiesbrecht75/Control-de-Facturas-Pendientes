@@ -43,5 +43,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, error) => callback(error);
     ipcRenderer.on('update-error', listener);
     return () => ipcRenderer.removeListener('update-error', listener);
-  }
+  },
+
+  // 4-Layer Local Backup & Excel Auto-Export IPC
+  backupGetDefaultPath: () => ipcRenderer.invoke('backup-get-default-path'),
+  backupChooseDirectory: (currentPath) => ipcRenderer.invoke('backup-choose-directory', currentPath),
+  backupWriteMain: (jsonContent) => ipcRenderer.invoke('backup-write-main', jsonContent),
+  backupWriteDaily: (payload) => ipcRenderer.invoke('backup-write-daily', payload),
+  backupSaveManual: (payload) => ipcRenderer.invoke('backup-save-manual', payload)
 });

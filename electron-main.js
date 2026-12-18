@@ -1,5 +1,6 @@
-import { app, BrowserWindow, shell, ipcMain } from 'electron';
+import { app, BrowserWindow, shell, ipcMain, dialog } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import electronUpdater from 'electron-updater';
 const { autoUpdater } = electronUpdater;
@@ -107,6 +108,146 @@ ipcMain.handle('start-download-update', async () => {
 ipcMain.handle('quit-and-install', () => {
   // Silent is false, isForceRunAfter is true so the app starts immediately after update
   autoUpdater.quitAndInstall(false, true);
+});
+
+// =========================================================================
+// LOCAL BACKUP & EXCEL AUTO-EXPORT IPC HANDLERS (4-Layer CR7.90 System)
+// =========================================================================
+function getDefaultAppDir() {
+  const dir = path.join(app.getPath('documents'), 'ControlDePagos');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getDefaultBackupsDir() {
+  const dir = path.join(getDefaultAppDir(), 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+async function writeAndRotateInDir(targetDir, filename, content, keepCount, fileRegexSource) {
+  await fs.promises.mkdir(targetDir, { recursive: true });
+  const filePath = path.join(targetDir, filename);
+  await fs.promises.writeFile(filePath, content, 'utf8');
+
+  if (fileRegexSource && keepCount > 0) {
+    const pattern = new RegExp(fileRegexSource);
+    const entries = await fs.promises.readdir(targetDir, { withFileTypes: true });
+    const matching = entries
+      .filter((ent) => ent.isFile() && pattern.test(ent.name))
+      .map((ent) => ent.name)
+      .sort((a, b) => a.localeCompare(b));
+
+    while (matching.length > keepCount) {
+      const oldest = matching.shift();
+      if (oldest) {
+        try {
+          await fs.promises.unlink(path.join(targetDir, oldest));
+        } catch {
+          // ignore deletion failure on locked file
+        }
+      }
+    }
+  }
+
+  return filePath;
+}
+
+ipcMain.handle('backup-get-default-path', () => {
+  try {
+    return {
+      mainFilePath: path.join(getDefaultAppDir(), 'control_pagos_datos.json'),
+      defaultBackupsDir: getDefaultBackupsDir()
+    };
+  } catch (err) {
+    return { mainFilePath: '', defaultBackupsDir: '' };
+  }
+});
+
+ipcMain.handle('backup-choose-directory', async (_event, currentPath) => {
+  const result = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: 'Elegir carpeta para copias de seguridad y Excel',
+    defaultPath: currentPath && fs.existsSync(currentPath) ? currentPath : app.getPath('documents'),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+    return { canceled: true, path: '' };
+  }
+  return { canceled: false, path: result.filePaths[0] };
+});
+
+ipcMain.handle('backup-write-main', async (_event, jsonContent) => {
+  try {
+    const mainDir = getDefaultAppDir();
+    const mainFile = path.join(mainDir, 'control_pagos_datos.json');
+    await fs.promises.writeFile(mainFile, jsonContent, 'utf8');
+    return { success: true, filePath: mainFile };
+  } catch (err) {
+    return { success: false, error: err?.message || 'Error writing main backup file' };
+  }
+});
+
+ipcMain.handle('backup-write-daily', async (_event, payload) => {
+  const { filename, content, keepCount = 14, fileRegexSource, preferredDir = '' } = payload || {};
+  const defaultDir = getDefaultBackupsDir();
+  const cleanPreferred = (preferredDir || '').trim();
+
+  if (cleanPreferred) {
+    try {
+      const filePath = await writeAndRotateInDir(
+        cleanPreferred,
+        filename,
+        content,
+        keepCount,
+        fileRegexSource
+      );
+      return {
+        success: true,
+        usedDir: cleanPreferred,
+        usedFallback: false,
+        filePath
+      };
+    } catch (err) {
+      console.warn('Preferred backup dir failed, falling back to Plan B:', err);
+    }
+  }
+
+  try {
+    const filePath = await writeAndRotateInDir(
+      defaultDir,
+      filename,
+      content,
+      keepCount,
+      fileRegexSource
+    );
+    return {
+      success: true,
+      usedDir: defaultDir,
+      usedFallback: Boolean(cleanPreferred),
+      filePath
+    };
+  } catch (err) {
+    return {
+      success: false,
+      usedDir: '',
+      usedFallback: true,
+      error: err?.message || 'Error writing daily backup'
+    };
+  }
+});
+
+ipcMain.handle('backup-save-manual', async (_event, payload) => {
+  const { defaultFilename, content, filters } = payload || {};
+  const result = await dialog.showSaveDialog(mainWindow || undefined, {
+    title: 'Guardar copia de seguridad',
+    defaultPath: path.join(app.getPath('documents'), defaultFilename || 'copia_seguridad.json'),
+    filters: filters || [{ name: 'Archivo JSON', extensions: ['json'] }]
+  });
+  if (result.canceled || !result.filePath) {
+    return { saved: false, canceled: true, filePath: '' };
+  }
+  await fs.promises.writeFile(result.filePath, content, 'utf8');
+  return { saved: true, canceled: false, filePath: result.filePath };
 });
 
 function createWindow() {

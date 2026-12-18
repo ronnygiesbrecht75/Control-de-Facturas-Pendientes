@@ -52,7 +52,8 @@ import {
   removeUserFromCloud,
   validateLicenseInFirebase,
   subscribeToLicense,
-  saveLicenseToCloud
+  saveLicenseToCloud,
+  SnapshotSyncMeta
 } from './lib/syncService';
 import { AppLicense } from './types';
 import LicenseModal from './components/LicenseModal';
@@ -72,9 +73,26 @@ import Clientes from './components/Clientes';
 import Ajustes from './components/Ajustes';
 import CobroMovilRepartidor from './components/CobroMovilRepartidor';
 import BackupModal from './components/BackupModal';
+import BackupNag from './components/BackupNag';
 import ExportSummaryModal from './components/ExportSummaryModal';
 import UpdateNotificationToast from './components/UpdateNotificationToast';
 import { getUpdateConfig, checkForAppUpdates, UpdateInfo, CURRENT_APP_VERSION } from './utils/autoUpdater';
+import {
+  BackupTrackerState,
+  loadBackupTrackerState,
+  saveBackupTrackerState,
+  initDefaultBackupPaths,
+  persistMainLocalFile,
+  runDailyBackupAndExcel,
+  exportManualBackupNow,
+  chooseBackupFolder,
+  resetBackupFolderToDefault,
+  markUnsavedChange,
+  markExternalBackup,
+  snoozeBackupNag,
+  getBackupNagDays,
+  ensureBrowserFolderPermissionIfNeeded
+} from './utils/backupService';
 
 // Icons for navigation sidebar - all from lucide-react as required
 import { 
@@ -264,8 +282,108 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
+  // 4-Layer CR Backup & Auto-Excel State
+  const [backupState, setBackupState] = useState<BackupTrackerState>(() => loadBackupTrackerState());
+  const [isSavingNagBackup, setIsSavingNagBackup] = useState(false);
+  const [, setNagTick] = useState(0);
+
+  const invoicesRef = useRef(invoices);
+  invoicesRef.current = invoices;
+  const creditNotesRef = useRef(creditNotes);
+  creditNotesRef.current = creditNotes;
+  const clientsRef = useRef(clients);
+  clientsRef.current = clients;
+  const systemDateRef = useRef(systemDate);
+  systemDateRef.current = systemDate;
+  const backupStateRef = useRef(backupState);
+  backupStateRef.current = backupState;
+  const dailyBackupTimerRef = useRef<number | null>(null);
+
   // Automatic Updater state
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+
+  // Initialize default backup paths & listen to connectivity / periodic nag re-evaluation
+  useEffect(() => {
+    initDefaultBackupPaths(backupStateRef.current).then((updated) => {
+      setBackupState(updated);
+    });
+
+    const handleConnectivityChange = () => {
+      setBackupState((prev) => {
+        const next: BackupTrackerState = {
+          ...prev,
+          cloudConnected: typeof navigator !== 'undefined' ? navigator.onLine && prev.cloudConnected : prev.cloudConnected
+        };
+        saveBackupTrackerState(next);
+        return next;
+      });
+      setNagTick((t) => t + 1);
+    };
+
+    window.addEventListener('online', handleConnectivityChange);
+    window.addEventListener('offline', handleConnectivityChange);
+    const interval = window.setInterval(() => setNagTick((t) => t + 1), 15 * 60 * 1000);
+
+    return () => {
+      window.removeEventListener('online', handleConnectivityChange);
+      window.removeEventListener('offline', handleConnectivityChange);
+      window.clearInterval(interval);
+      if (dailyBackupTimerRef.current) {
+        window.clearTimeout(dailyBackupTimerRef.current);
+      }
+    };
+  }, []);
+
+  // saveQuiet(): writes Layer 1 local file WITHOUT touching unsavedSince (incoming cloud updates)
+  const triggerQuietPersist = (nextInvoices: Invoice[], nextCreditNotes: CreditNote[], nextClients: Client[]) => {
+    persistMainLocalFile({
+      invoices: nextInvoices,
+      creditNotes: nextCreditNotes,
+      clients: nextClients,
+      systemDate: systemDateRef.current
+    }).catch(() => {});
+  };
+
+  // save(): marks unsavedSince (if 0), writes Layer 1 main file + debounced Layer 2 daily JSON & Excel
+  const triggerSave = (nextInvoices: Invoice[], nextCreditNotes: CreditNote[], nextClients: Client[]) => {
+    invoicesRef.current = nextInvoices;
+    creditNotesRef.current = nextCreditNotes;
+    clientsRef.current = nextClients;
+
+    const updatedTracker = markUnsavedChange(backupStateRef.current);
+    if (updatedTracker !== backupStateRef.current) {
+      backupStateRef.current = updatedTracker;
+      setBackupState(updatedTracker);
+    }
+
+    persistMainLocalFile({
+      invoices: nextInvoices,
+      creditNotes: nextCreditNotes,
+      clients: nextClients,
+      systemDate: systemDateRef.current
+    }).catch(() => {});
+
+    if (backupStateRef.current.autoBackup) {
+      if (dailyBackupTimerRef.current) {
+        window.clearTimeout(dailyBackupTimerRef.current);
+      }
+      dailyBackupTimerRef.current = window.setTimeout(async () => {
+        try {
+          const result = await runDailyBackupAndExcel({
+            invoices: invoicesRef.current,
+            creditNotes: creditNotesRef.current,
+            clients: clientsRef.current,
+            systemDate: systemDateRef.current,
+            state: backupStateRef.current
+          });
+          backupStateRef.current = result.nextState;
+          setBackupState(result.nextState);
+        } catch (err) {
+          console.warn('Daily auto-backup skipped:', err);
+        }
+      }, 600);
+    }
+  };
 
   // License Verification State (Comercial Walter master installation by default)
   const [licenseKey, setLicenseKey] = useState<string>(() => {
@@ -447,9 +565,35 @@ export default function App() {
 
   // --- FIRESTORE REALTIME SYNC (PC ↔ MOBILE CLOUD DATABASE) ---
   useEffect(() => {
-    const unsubInvoices = subscribeInvoices((cloudInvoices) => {
+    const updateCloudMeta = (meta?: SnapshotSyncMeta) => {
+      if (!meta) return;
+      const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const syncedNow = isOnline && !meta.fromCache && !meta.hasPendingWrites;
+      setBackupState((prev) => {
+        const next: BackupTrackerState = {
+          ...prev,
+          cloudConnected: isOnline && !meta.fromCache ? true : isOnline ? prev.cloudConnected : false,
+          hasPendingCloudWrites: meta.hasPendingWrites,
+          lastCloudSyncAt: syncedNow ? Date.now() : prev.lastCloudSyncAt
+        };
+        saveBackupTrackerState(next);
+        return next;
+      });
+    };
+
+    const handleCloudError = () => {
+      setBackupState((prev) => {
+        const next: BackupTrackerState = { ...prev, cloudConnected: false };
+        saveBackupTrackerState(next);
+        return next;
+      });
+    };
+
+    const unsubInvoices = subscribeInvoices((cloudInvoices, meta) => {
+      updateCloudMeta(meta);
       if (cloudInvoices && cloudInvoices.length > 0) {
         setInvoices(cloudInvoices);
+        triggerQuietPersist(cloudInvoices, creditNotesRef.current, clientsRef.current);
       } else {
         // Si la nube está vacía pero existen documentos locales, conservarlos y respaldarlos en Firestore
         const localSaved = localStorage.getItem('pagos_app_invoices');
@@ -464,14 +608,16 @@ export default function App() {
         }
       }
       setInvoicesSyncedFromCloud(true);
-    });
+    }, handleCloudError);
 
     let isFirstCreditNotesSnapshot = true;
-    const unsubCreditNotes = subscribeCreditNotes((cloudCreditNotes) => {
+    const unsubCreditNotes = subscribeCreditNotes((cloudCreditNotes, meta) => {
+      updateCloudMeta(meta);
       if (cloudCreditNotes && cloudCreditNotes.length > 0) {
         isFirstCreditNotesSnapshot = false;
         setCreditNotes(cloudCreditNotes);
         localStorage.setItem('pagos_app_credit_notes', JSON.stringify(cloudCreditNotes));
+        triggerQuietPersist(invoicesRef.current, cloudCreditNotes, clientsRef.current);
       } else if (isFirstCreditNotesSnapshot) {
         isFirstCreditNotesSnapshot = false;
         const localSaved = localStorage.getItem('pagos_app_credit_notes');
@@ -492,11 +638,13 @@ export default function App() {
       } else {
         setCreditNotes([]);
         localStorage.setItem('pagos_app_credit_notes', JSON.stringify([]));
+        triggerQuietPersist(invoicesRef.current, [], clientsRef.current);
       }
       setCreditNotesSyncedFromCloud(true);
-    });
+    }, handleCloudError);
 
-    const unsubClients = subscribeClients((cloudClients) => {
+    const unsubClients = subscribeClients((cloudClients, meta) => {
+      updateCloudMeta(meta);
       // If user explicitly cleared clients, honor it
       if (localStorage.getItem('pagos_app_clients_cleared') === 'true') {
         setClients([]);
@@ -513,6 +661,7 @@ export default function App() {
           const merged = Array.from(map.values()).sort((a, b) => (a.code || 0) - (b.code || 0));
           setClients(merged);
           localStorage.setItem('pagos_app_clients', JSON.stringify(merged));
+          triggerQuietPersist(invoicesRef.current, creditNotesRef.current, merged);
           // Sync missing to cloud in batch
           const missing = initialClients.filter((c) => !cloudClients.some((cc) => cc.code === c.code));
           if (missing.length > 0) {
@@ -521,6 +670,7 @@ export default function App() {
         } else {
           setClients(normalized);
           localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
+          triggerQuietPersist(invoicesRef.current, creditNotesRef.current, normalized);
         }
       } else {
         const localSaved = localStorage.getItem('pagos_app_clients');
@@ -534,7 +684,7 @@ export default function App() {
           } catch (e) {}
         }
       }
-    });
+    }, handleCloudError);
 
     const unsubSettings = subscribeSettings((cloudSettings) => {
       if (cloudSettings) {
@@ -669,18 +819,19 @@ export default function App() {
       ruc: cleanRuc,
       createdAt: systemDate
     };
-    setClients(prev => {
-      const next = [...prev, newClient].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
-      localStorage.setItem('pagos_app_clients', JSON.stringify(next));
-      return next;
-    });
+    const nextClients = [...clients, newClient].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
+    setClients(nextClients);
+    localStorage.setItem('pagos_app_clients', JSON.stringify(nextClients));
     syncClientToCloud(newClient);
+    triggerSave(invoicesRef.current, creditNotesRef.current, nextClients);
     return true;
   };
 
   const handleDeleteClient = (id: string) => {
-    setClients(prev => prev.filter(c => c.id !== id));
+    const nextClients = clients.filter(c => c.id !== id);
+    setClients(nextClients);
     removeClientFromCloud(id);
+    triggerSave(invoicesRef.current, creditNotesRef.current, nextClients);
   };
 
   const handleEditClient = (
@@ -717,42 +868,43 @@ export default function App() {
       ruc: updatedClient.ruc?.trim() ? formatRuc(updatedClient.ruc.trim()) : undefined
     };
 
-    setClients((prev) =>
-      prev.map((c) => (c.id === finalClient.id ? finalClient : c))
-    );
+    const nextClients = clients.map((c) => (c.id === finalClient.id ? finalClient : c));
+    setClients(nextClients);
     syncClientToCloud(finalClient);
 
+    let nextInvoices = invoicesRef.current;
     // If updateInvoices is requested, update existing invoices referencing this client
     if (updateInvoices) {
       const oldNameLower = oldClient.name.trim().toLowerCase();
       const oldCode = oldClient.code;
 
-      setInvoices((prev) =>
-        prev.map((inv) => {
-          const matchesName = inv.clientName.trim().toLowerCase() === oldNameLower;
-          const matchesCode = typeof oldCode === 'number' && typeof inv.clientCode === 'number' && inv.clientCode === oldCode;
+      nextInvoices = invoices.map((inv) => {
+        const matchesName = inv.clientName.trim().toLowerCase() === oldNameLower;
+        const matchesCode = typeof oldCode === 'number' && typeof inv.clientCode === 'number' && inv.clientCode === oldCode;
 
-          if (matchesName || matchesCode) {
-            const updatedInv: Invoice = {
-              ...inv,
-              clientName: finalClient.name,
-              clientCode: finalClient.code,
-              clientRuc: finalClient.ruc
-            };
-            syncInvoiceToCloud(updatedInv);
-            return updatedInv;
-          }
-          return inv;
-        })
-      );
+        if (matchesName || matchesCode) {
+          const updatedInv: Invoice = {
+            ...inv,
+            clientName: finalClient.name,
+            clientCode: finalClient.code,
+            clientRuc: finalClient.ruc
+          };
+          syncInvoiceToCloud(updatedInv);
+          return updatedInv;
+        }
+        return inv;
+      });
+      setInvoices(nextInvoices);
     }
 
+    triggerSave(nextInvoices, creditNotesRef.current, nextClients);
     return true;
   };
 
   const handleClearAllInvoices = async () => {
     setInvoices([]);
     localStorage.setItem('pagos_app_invoices', JSON.stringify([]));
+    triggerSave([], creditNotesRef.current, clientsRef.current);
     await removeAllInvoicesFromCloud();
   };
 
@@ -760,6 +912,7 @@ export default function App() {
     setClients([]);
     localStorage.setItem('pagos_app_clients', JSON.stringify([]));
     localStorage.setItem('pagos_app_clients_cleared', 'true');
+    triggerSave(invoicesRef.current, creditNotesRef.current, []);
     await removeAllClientsFromCloud();
   };
 
@@ -768,6 +921,7 @@ export default function App() {
     setClients(normalized);
     localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
     localStorage.removeItem('pagos_app_clients_cleared');
+    triggerSave(invoicesRef.current, creditNotesRef.current, normalized);
     await syncAllClientsBatch(normalized);
   };
 
@@ -795,13 +949,12 @@ export default function App() {
     }
 
     if (addedClients.length > 0) {
-      setClients(prev => {
-        const next = [...prev, ...addedClients].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
-        localStorage.setItem('pagos_app_clients', JSON.stringify(next));
-        return next;
-      });
+      const nextClients = [...clients, ...addedClients].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
+      setClients(nextClients);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(nextClients));
       // Synchronize in background
       addedClients.forEach(c => syncClientToCloud(c));
+      triggerSave(invoicesRef.current, creditNotesRef.current, nextClients);
     }
 
     return addedClients.length;
@@ -820,18 +973,18 @@ export default function App() {
     }
 
     if (missing.length > 0) {
-      setClients(prev => {
-        const next = [...prev, ...missing].sort((a, b) => (a.code || 0) - (b.code || 0));
-        localStorage.setItem('pagos_app_clients', JSON.stringify(next));
-        return next;
-      });
+      const nextClients = [...clients, ...missing].sort((a, b) => (a.code || 0) - (b.code || 0));
+      setClients(nextClients);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(nextClients));
       syncAllClientsBatch(missing);
+      triggerSave(invoicesRef.current, creditNotesRef.current, nextClients);
       return missing.length;
     } else {
       if (clients.length === 0) {
         setClients(initialClients);
         localStorage.setItem('pagos_app_clients', JSON.stringify(initialClients));
         syncAllClientsBatch(initialClients);
+        triggerSave(invoicesRef.current, creditNotesRef.current, initialClients);
         return initialClients.length;
       }
       return 0;
@@ -843,6 +996,7 @@ export default function App() {
     const normalized = normalizeClientsWithCodes(initialClients);
     setClients(normalized);
     localStorage.setItem('pagos_app_clients', JSON.stringify(normalized));
+    triggerSave(invoicesRef.current, creditNotesRef.current, normalized);
     await removeAllClientsFromCloud();
     await syncAllClientsBatch(normalized);
   };
@@ -857,6 +1011,8 @@ export default function App() {
     localStorage.setItem('pagos_app_clients', JSON.stringify([]));
     localStorage.setItem('pagos_app_clients_cleared', 'true');
     localStorage.setItem('pagos_app_settings', JSON.stringify(defaultSettings));
+    setBackupState((prev) => markExternalBackup(prev));
+    await persistMainLocalFile({ invoices: [], creditNotes: [], clients: [], systemDate }).catch(() => {});
     await Promise.all([
       removeAllInvoicesFromCloud(),
       removeAllCreditNotesFromCloud(),
@@ -952,11 +1108,11 @@ export default function App() {
     }
   }, [invoicesSyncedFromCloud, creditNotesSyncedFromCloud, invoices, creditNotes, systemDate]);
 
-  // Recalculate invoice net amount based on associated Credit Notes
+  // Recalculate invoice net amount based on associated Credit Notes and return latest invoices array
   const recalculateInvoicesForCreditNotes = (
     affectedNotes: CreditNote[],
     nextCreditNotes: CreditNote[]
-  ) => {
+  ): Invoice[] => {
     const changedInvoices: Invoice[] = [];
     const nextInvoices = invoices.map((inv) => {
       const isAffected =
@@ -1002,7 +1158,9 @@ export default function App() {
       setInvoices(nextInvoices);
       localStorage.setItem('pagos_app_invoices', JSON.stringify(nextInvoices));
       changedInvoices.forEach((u) => syncInvoiceToCloud(u));
+      return nextInvoices;
     }
+    return invoices;
   };
 
   // Credit Notes handlers
@@ -1015,7 +1173,8 @@ export default function App() {
     setCreditNotes(nextList);
     localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
     syncCreditNoteToCloud(cnToAdd);
-    recalculateInvoicesForCreditNotes([cnToAdd], nextList);
+    const nextInvoices = recalculateInvoicesForCreditNotes([cnToAdd], nextList);
+    triggerSave(nextInvoices, nextList, clientsRef.current);
   };
 
   const handleEditCreditNote = (updatedCn: CreditNote) => {
@@ -1024,10 +1183,11 @@ export default function App() {
     setCreditNotes(nextList);
     localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
     syncCreditNoteToCloud(updatedCn);
-    recalculateInvoicesForCreditNotes(
+    const nextInvoices = recalculateInvoicesForCreditNotes(
       existing ? [existing, updatedCn] : [updatedCn],
       nextList
     );
+    triggerSave(nextInvoices, nextList, clientsRef.current);
   };
 
   const handleDeleteCreditNote = (id: string) => {
@@ -1036,7 +1196,8 @@ export default function App() {
     setCreditNotes(nextList);
     localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextList));
     removeCreditNoteFromCloud(id);
-    recalculateInvoicesForCreditNotes(target ? [target] : [], nextList);
+    const nextInvoices = recalculateInvoicesForCreditNotes(target ? [target] : [], nextList);
+    triggerSave(nextInvoices, nextList, clientsRef.current);
   };
   
   // Tab 1: Registrar nueva factura
@@ -1045,42 +1206,46 @@ export default function App() {
       ...newInv,
       id: `invoice-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
     };
-    setInvoices((prev) => [invoiceToAdd, ...prev]);
+    const nextInvoices = [invoiceToAdd, ...invoices];
+    setInvoices(nextInvoices);
     syncInvoiceToCloud(invoiceToAdd);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Delete invoice with safeguard
   const handleDeleteInvoice = (id: string) => {
-    setInvoices((prev) => prev.filter((inv) => inv.id !== id));
+    const nextInvoices = invoices.filter((inv) => inv.id !== id);
+    setInvoices(nextInvoices);
     removeInvoiceFromCloud(id);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Edit/Update entire invoice
   const handleEditInvoice = (updatedInvoice: Invoice) => {
-    setInvoices((prev) =>
-      prev.map((inv) => (inv.id === updatedInvoice.id ? updatedInvoice : inv))
-    );
+    const nextInvoices = invoices.map((inv) => (inv.id === updatedInvoice.id ? updatedInvoice : inv));
+    setInvoices(nextInvoices);
     syncInvoiceToCloud(updatedInvoice);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Flip paid state quickly from tables
   const handleTogglePaid = (id: string) => {
-    setInvoices((prev) =>
-      prev.map((inv) => {
-        if (inv.id === id) {
-          const nextPaid = !inv.paid;
-          const updatedInv: Invoice = {
-            ...inv,
-            paid: nextPaid,
-            paidAmount: nextPaid ? inv.amount : undefined,
-            paymentDate: nextPaid ? systemDate : undefined
-          };
-          syncInvoiceToCloud(updatedInv);
-          return updatedInv;
-        }
-        return inv;
-      })
-    );
+    const nextInvoices = invoices.map((inv) => {
+      if (inv.id === id) {
+        const nextPaid = !inv.paid;
+        const updatedInv: Invoice = {
+          ...inv,
+          paid: nextPaid,
+          paidAmount: nextPaid ? inv.amount : undefined,
+          paymentDate: nextPaid ? systemDate : undefined
+        };
+        syncInvoiceToCloud(updatedInv);
+        return updatedInv;
+      }
+      return inv;
+    });
+    setInvoices(nextInvoices);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Tab 6: Registrar/Editar Pago de manera detallada
@@ -1091,23 +1256,23 @@ export default function App() {
     date?: string,
     details?: PaymentDetails
   ) => {
-    setInvoices((prev) =>
-      prev.map((inv) => {
-        if (inv.id === id) {
-          const updatedInv: Invoice = {
-            ...inv,
-            paid: paidState,
-            paidAmount: paidState ? (amount ?? inv.amount) : undefined,
-            paymentDate: paidState ? (date ?? systemDate) : undefined,
-            paymentMethod: paidState ? (details?.paymentMethod || inv.paymentMethod || 'Efectivo') : undefined,
-            paymentDetails: paidState ? (details || inv.paymentDetails) : undefined
-          };
-          syncInvoiceToCloud(updatedInv);
-          return updatedInv;
-        }
-        return inv;
-      })
-    );
+    const nextInvoices = invoices.map((inv) => {
+      if (inv.id === id) {
+        const updatedInv: Invoice = {
+          ...inv,
+          paid: paidState,
+          paidAmount: paidState ? (amount ?? inv.amount) : undefined,
+          paymentDate: paidState ? (date ?? systemDate) : undefined,
+          paymentMethod: paidState ? (details?.paymentMethod || inv.paymentMethod || 'Efectivo') : undefined,
+          paymentDetails: paidState ? (details || inv.paymentDetails) : undefined
+        };
+        syncInvoiceToCloud(updatedInv);
+        return updatedInv;
+      }
+      return inv;
+    });
+    setInvoices(nextInvoices);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Mobile Delivery Collector payment handler
@@ -1119,46 +1284,46 @@ export default function App() {
     numero: string,
     clientName?: string
   ) => {
-    setInvoices((prev) => {
-      const existingIndex = prev.findIndex((i) => i.id === invoiceId);
-      if (existingIndex >= 0) {
-        return prev.map((inv, idx) => {
-          if (idx === existingIndex) {
-            const updatedInv: Invoice = {
-              ...inv,
-              paid: true,
-              paidAmount: details.amount,
-              paymentDate: details.paymentDate,
-              paymentMethod: details.paymentMethod,
-              paymentDetails: details
-            };
-            syncInvoiceToCloud(updatedInv);
-            return updatedInv;
-          }
-          return inv;
-        });
-      } else {
-        // Create new paid invoice entry if not pre-existing
-        const newInv: Invoice = {
-          id: invoiceId,
-          category: 'Facturas',
-          clientName: clientName || 'Cliente Móvil',
-          sucursal,
-          caja,
-          numero,
-          amount: details.amount,
-          invoiceDate: details.paymentDate,
-          terms: 0,
-          paid: true,
-          paidAmount: details.amount,
-          paymentDate: details.paymentDate,
-          paymentMethod: details.paymentMethod,
-          paymentDetails: details
-        };
-        syncInvoiceToCloud(newInv);
-        return [newInv, ...prev];
-      }
-    });
+    const existingIndex = invoices.findIndex((i) => i.id === invoiceId);
+    let nextInvoices: Invoice[];
+    if (existingIndex >= 0) {
+      nextInvoices = invoices.map((inv, idx) => {
+        if (idx === existingIndex) {
+          const updatedInv: Invoice = {
+            ...inv,
+            paid: true,
+            paidAmount: details.amount,
+            paymentDate: details.paymentDate,
+            paymentMethod: details.paymentMethod,
+            paymentDetails: details
+          };
+          syncInvoiceToCloud(updatedInv);
+          return updatedInv;
+        }
+        return inv;
+      });
+    } else {
+      const newInv: Invoice = {
+        id: invoiceId,
+        category: 'Facturas',
+        clientName: clientName || 'Cliente Móvil',
+        sucursal,
+        caja,
+        numero,
+        amount: details.amount,
+        invoiceDate: details.paymentDate,
+        terms: 0,
+        paid: true,
+        paidAmount: details.amount,
+        paymentDate: details.paymentDate,
+        paymentMethod: details.paymentMethod,
+        paymentDetails: details
+      };
+      syncInvoiceToCloud(newInv);
+      nextInvoices = [newInv, ...invoices];
+    }
+    setInvoices(nextInvoices);
+    triggerSave(nextInvoices, creditNotesRef.current, clientsRef.current);
   };
 
   // Tab 7: Actualizar Ajustes
@@ -1168,6 +1333,161 @@ export default function App() {
       syncSettingsToCloud(updated);
       return updated;
     });
+  };
+
+  // --- 4-LAYER CR7.90 BACKUP & DAILY EXCEL HANDLERS ---
+  const handleToggleAutoBackup = (enabled: boolean) => {
+    const next: BackupTrackerState = { ...backupStateRef.current, autoBackup: enabled };
+    saveBackupTrackerState(next);
+    setBackupState(next);
+  };
+
+  const handleToggleAutoExcel = (enabled: boolean) => {
+    const next: BackupTrackerState = { ...backupStateRef.current, autoExcelBackup: enabled };
+    saveBackupTrackerState(next);
+    setBackupState(next);
+  };
+
+  const handleToggleExcelReportId = (reportId: number) => {
+    const current = backupStateRef.current.excelReportIds || [2, 3, 4, 5, 10];
+    const nextIds = current.includes(reportId)
+      ? current.filter((id) => id !== reportId)
+      : [...current, reportId];
+    const next: BackupTrackerState = { ...backupStateRef.current, excelReportIds: nextIds };
+    saveBackupTrackerState(next);
+    setBackupState(next);
+  };
+
+  const handleChooseBackupFolder = async () => {
+    const res = await chooseBackupFolder(backupStateRef.current);
+    setBackupState(res.nextState);
+    if (res.selected) {
+      const daily = await runDailyBackupAndExcel({
+        invoices: invoicesRef.current,
+        creditNotes: creditNotesRef.current,
+        clients: clientsRef.current,
+        systemDate: systemDateRef.current,
+        state: res.nextState
+      });
+      setBackupState(daily.nextState);
+    }
+  };
+
+  const handleResetBackupFolder = async () => {
+    const next = await resetBackupFolderToDefault(backupStateRef.current);
+    setBackupState(next);
+  };
+
+  const handleRunDailyBackupNow = async () => {
+    await ensureBrowserFolderPermissionIfNeeded(backupStateRef.current);
+    const res = await runDailyBackupAndExcel({
+      invoices: invoicesRef.current,
+      creditNotes: creditNotesRef.current,
+      clients: clientsRef.current,
+      systemDate: systemDateRef.current,
+      state: backupStateRef.current,
+      forceExcel: backupStateRef.current.autoExcelBackup
+    });
+    setBackupState(res.nextState);
+    return {
+      jsonSaved: res.jsonSaved,
+      excelSavedCount: res.excelSavedCount,
+      usedDir: res.usedDir,
+      usedFallback: res.usedFallback
+    };
+  };
+
+  const handleSaveDailyExcelNow = async () => {
+    await ensureBrowserFolderPermissionIfNeeded(backupStateRef.current);
+    const res = await runDailyBackupAndExcel({
+      invoices: invoicesRef.current,
+      creditNotes: creditNotesRef.current,
+      clients: clientsRef.current,
+      systemDate: systemDateRef.current,
+      state: backupStateRef.current,
+      forceExcel: true
+    });
+    setBackupState(res.nextState);
+    return {
+      savedCount: res.excelSavedCount,
+      usedDir: res.usedDir,
+      usedFallback: res.usedFallback
+    };
+  };
+
+  const handleExportManualBackup = async () => {
+    const res = await exportManualBackupNow({
+      invoices: invoicesRef.current,
+      creditNotes: creditNotesRef.current,
+      clients: clientsRef.current,
+      systemDate: systemDateRef.current,
+      state: backupStateRef.current
+    });
+    setBackupState(res.nextState);
+    return { exported: res.exported, filePath: res.filePath };
+  };
+
+  const handleMarkDriveBackupDone = () => {
+    setBackupState((prev) => markExternalBackup(prev));
+  };
+
+  // Safe Restore: replaces current data, uploads restored items, and removes cloud items no longer in the backup
+  const handleRestoreBackupFull = async (payload: {
+    invoices: Invoice[];
+    creditNotes?: CreditNote[];
+    settings?: any;
+    clients?: Client[];
+  }) => {
+    const nextInvoices = Array.isArray(payload.invoices) ? payload.invoices : [];
+    const nextCreditNotes = Array.isArray(payload.creditNotes) ? payload.creditNotes : [];
+    const hasClients = Array.isArray(payload.clients);
+    const nextClients = hasClients ? normalizeClientsWithCodes(payload.clients!) : clientsRef.current;
+
+    const nextInvIds = new Set(nextInvoices.map((i) => i.id));
+    const removedInvIds = invoicesRef.current.filter((i) => !nextInvIds.has(i.id)).map((i) => i.id);
+
+    const nextCnIds = new Set(nextCreditNotes.map((cn) => cn.id));
+    const removedCnIds = creditNotesRef.current.filter((cn) => !nextCnIds.has(cn.id)).map((cn) => cn.id);
+
+    const nextClientIds = new Set(nextClients.map((c) => c.id));
+    const removedClientIds = hasClients
+      ? clientsRef.current.filter((c) => !nextClientIds.has(c.id)).map((c) => c.id)
+      : [];
+
+    setInvoices(nextInvoices);
+    setCreditNotes(nextCreditNotes);
+    localStorage.setItem('pagos_app_invoices', JSON.stringify(nextInvoices));
+    localStorage.setItem('pagos_app_credit_notes', JSON.stringify(nextCreditNotes));
+
+    if (hasClients) {
+      localStorage.removeItem('pagos_app_clients_cleared');
+      setClients(nextClients);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(nextClients));
+    }
+
+    if (payload.settings && typeof payload.settings === 'object') {
+      const { passwordHash: _ph, ...safeSettingsFields } = payload.settings;
+      if (Object.keys(safeSettingsFields).length > 0) {
+        setSettings((prev) => {
+          const updated = { ...prev, ...safeSettingsFields };
+          syncSettingsToCloud(updated);
+          return updated;
+        });
+      }
+    }
+
+    triggerQuietPersist(nextInvoices, nextCreditNotes, nextClients);
+    setBackupState((prev) => markExternalBackup(prev));
+
+    // Reconcile cloud state: delete records removed by restore and upsert restored ones
+    await Promise.all([
+      ...removedInvIds.map((id) => removeInvoiceFromCloud(id)),
+      ...removedCnIds.map((id) => removeCreditNoteFromCloud(id)),
+      ...removedClientIds.map((id) => removeClientFromCloud(id)),
+      ...nextInvoices.map((inv) => syncInvoiceToCloud(inv)),
+      ...nextCreditNotes.map((cn) => syncCreditNoteToCloud(cn)),
+      ...(hasClients ? [syncAllClientsBatch(nextClients)] : [])
+    ]);
   };
 
   // 1. Mandatory software license validation - blocks all access if not activated
@@ -1569,6 +1889,23 @@ export default function App() {
           </div>
         </header>
 
+        {/* AVISO DE COPIA DE SEGURIDAD (> 2 días sin copia externa ni nube al día) */}
+        <BackupNag
+          daysPending={getBackupNagDays(backupState)}
+          isSaving={isSavingNagBackup}
+          onSaveNow={async () => {
+            setIsSavingNagBackup(true);
+            try {
+              await handleExportManualBackup();
+            } finally {
+              setIsSavingNagBackup(false);
+            }
+          }}
+          onSnooze={() => {
+            setBackupState((prev) => snoozeBackupNag(prev));
+          }}
+        />
+
         {/* MOBILE SIDEBAR DRAWERS */}
         {mobileSidebarOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden bg-black/60 backdrop-blur-xs">
@@ -1813,6 +2150,15 @@ export default function App() {
                 onOpenBackupModal={() => setBackupModalOpen(true)}
                 onOpenExportModal={() => setExportModalOpen(true)}
                 clients={clients}
+                backupState={backupState}
+                onToggleAutoBackup={handleToggleAutoBackup}
+                onToggleAutoExcel={handleToggleAutoExcel}
+                onToggleExcelReportId={handleToggleExcelReportId}
+                onChooseBackupFolder={handleChooseBackupFolder}
+                onResetBackupFolder={handleResetBackupFolder}
+                onRunDailyBackupNow={handleRunDailyBackupNow}
+                onExportManualBackup={handleExportManualBackup}
+                onRestoreBackupFromSettings={handleRestoreBackupFull}
                 onDeactivateLicense={() => {
                   localStorage.removeItem('pagos_app_license_key');
                   localStorage.removeItem('pagos_app_license_verified');
@@ -1837,12 +2183,17 @@ export default function App() {
         </footer>
       </div>
 
-      {/* --- EXPORT MODAL (Descarga Local + Google Drive) --- */}
+      {/* --- EXPORT MODAL (Descarga Local + Google Drive + Copia Diaria Excel) --- */}
       <ExportSummaryModal
         isOpen={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
         invoices={invoices}
         systemDate={systemDate}
+        backupState={backupState}
+        onToggleAutoExcel={handleToggleAutoExcel}
+        onToggleExcelReportId={handleToggleExcelReportId}
+        onSaveDailyExcelNow={handleSaveDailyExcelNow}
+        onChooseBackupFolder={handleChooseBackupFolder}
       />
 
       {/* --- BACKUP MODAL (Google Drive + Archivo Local) --- */}
@@ -1854,27 +2205,11 @@ export default function App() {
         clients={clients}
         settings={settings}
         systemDate={systemDate}
-        onRestoreBackup={(payload) => {
-          if (payload.invoices && Array.isArray(payload.invoices)) {
-            setInvoices(payload.invoices);
-            payload.invoices.forEach(inv => syncInvoiceToCloud(inv));
-          }
-          if (payload.creditNotes && Array.isArray(payload.creditNotes)) {
-            setCreditNotes(payload.creditNotes);
-            payload.creditNotes.forEach(cn => syncCreditNoteToCloud(cn));
-          }
-          if (payload.clients && Array.isArray(payload.clients)) {
-            setClients(payload.clients);
-            syncAllClientsBatch(payload.clients);
-          }
-          if (payload.settings) {
-            setSettings(prev => {
-              const updated = { ...prev, ...payload.settings };
-              syncSettingsToCloud(updated);
-              return updated;
-            });
-          }
-        }}
+        backupState={backupState}
+        onRestoreBackup={handleRestoreBackupFull}
+        onExportManualBackup={handleExportManualBackup}
+        onRunDailyBackupNow={handleRunDailyBackupNow}
+        onMarkDriveBackupDone={handleMarkDriveBackupDone}
       />
 
       {/* Floating Update Notification Toast */}

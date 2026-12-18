@@ -46,6 +46,21 @@ export interface ElectronAPI {
   onDownloadProgress: (callback: (progress: ElectronDownloadProgress) => void) => () => void;
   onUpdateDownloaded: (callback: (info: ElectronUpdateInfo) => void) => () => void;
   onUpdateError: (callback: (err: { message: string }) => void) => () => void;
+  backupGetDefaultPath?: () => Promise<{ mainFilePath: string; defaultBackupsDir: string }>;
+  backupChooseDirectory?: (currentPath?: string) => Promise<{ canceled: boolean; path: string }>;
+  backupWriteMain?: (jsonContent: string) => Promise<{ success: boolean; filePath?: string; error?: string }>;
+  backupWriteDaily?: (payload: {
+    filename: string;
+    content: string;
+    keepCount?: number;
+    fileRegexSource?: string;
+    preferredDir?: string;
+  }) => Promise<{ success: boolean; usedDir: string; usedFallback: boolean; filePath?: string; error?: string }>;
+  backupSaveManual?: (payload: {
+    defaultFilename: string;
+    content: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }) => Promise<{ saved: boolean; canceled: boolean; filePath?: string }>;
 }
 
 declare global {

@@ -34,19 +34,35 @@ function sanitizeData<T extends object>(data: T): Record<string, any> {
   return clean;
 }
 
+export interface SnapshotSyncMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
+
 // 1. INVOICES SYNC
-export function subscribeInvoices(onUpdate: (invoices: Invoice[]) => void) {
+export function subscribeInvoices(
+  onUpdate: (invoices: Invoice[], meta?: SnapshotSyncMeta) => void,
+  onError?: (err: unknown) => void
+) {
   const invoicesRef = collection(db, 'invoices');
-  return onSnapshot(invoicesRef, (snapshot) => {
-    const list: Invoice[] = [];
-    snapshot.forEach((docSnap) => {
-      list.push(docSnap.data() as Invoice);
-    });
-    // Sort by id / date descending
-    onUpdate(list);
-  }, (err) => {
-    console.error('Error listening to invoices in Firestore:', err);
-  });
+  return onSnapshot(
+    invoicesRef,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: Invoice[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as Invoice);
+      });
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites
+      });
+    },
+    (err) => {
+      console.error('Error listening to invoices in Firestore:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function syncInvoiceToCloud(invoice: Invoice) {
@@ -78,17 +94,29 @@ export async function removeAllInvoicesFromCloud() {
 }
 
 // 1B. CREDIT NOTES SYNC
-export function subscribeCreditNotes(onUpdate: (creditNotes: CreditNote[]) => void) {
+export function subscribeCreditNotes(
+  onUpdate: (creditNotes: CreditNote[], meta?: SnapshotSyncMeta) => void,
+  onError?: (err: unknown) => void
+) {
   const creditNotesRef = collection(db, 'creditNotes');
-  return onSnapshot(creditNotesRef, (snapshot) => {
-    const list: CreditNote[] = [];
-    snapshot.forEach((docSnap) => {
-      list.push(docSnap.data() as CreditNote);
-    });
-    onUpdate(list);
-  }, (err) => {
-    console.error('Error listening to creditNotes in Firestore:', err);
-  });
+  return onSnapshot(
+    creditNotesRef,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: CreditNote[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as CreditNote);
+      });
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites
+      });
+    },
+    (err) => {
+      console.error('Error listening to creditNotes in Firestore:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function syncCreditNoteToCloud(creditNote: CreditNote) {
@@ -120,17 +148,29 @@ export async function removeAllCreditNotesFromCloud() {
 }
 
 // 2. CLIENTS SYNC
-export function subscribeClients(onUpdate: (clients: Client[]) => void) {
+export function subscribeClients(
+  onUpdate: (clients: Client[], meta?: SnapshotSyncMeta) => void,
+  onError?: (err: unknown) => void
+) {
   const clientsRef = collection(db, 'clients');
-  return onSnapshot(clientsRef, (snapshot) => {
-    const list: Client[] = [];
-    snapshot.forEach((docSnap) => {
-      list.push(docSnap.data() as Client);
-    });
-    onUpdate(list);
-  }, (err) => {
-    console.error('Error listening to clients in Firestore:', err);
-  });
+  return onSnapshot(
+    clientsRef,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: Client[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as Client);
+      });
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites
+      });
+    },
+    (err) => {
+      console.error('Error listening to clients in Firestore:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function syncClientToCloud(client: Client) {
