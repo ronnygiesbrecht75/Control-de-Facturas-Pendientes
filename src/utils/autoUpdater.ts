@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const CURRENT_APP_VERSION = '1.7.9';
+export const CURRENT_APP_VERSION = '1.8.0';
 
 export interface ReleaseAsset {
   name: string;
@@ -206,16 +206,12 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
     releaseName: `Control de Pagos v${CURRENT_APP_VERSION} (Al Día)`,
     releaseDate: nowStr,
     releaseNotes: [
-      'Versión v1.7.9 instalada y operativa.',
-      'Ordenamiento numérico estricto de clientes por código secuencial (1, 2, 3, 4, ...).',
-      'Optimización de sincronización por lotes atómicos (writeBatch) en Firestore.',
-      'Edición de Clientes: nuevo botón y modal para editar RUC y Razón Social de clientes registrados con sincronización automática en facturas.',
-      'Paginación configurable en la Lista de Clientes: selector para elegir cuántos clientes ver por página (10, 25, 50, 100 o Todos).',
-      'Líneas de tabla optimizadas con tonalidad gris suave y armónica.',
-      'Ampliación del ancho de columnas para evitar saltos de línea en nombres de clientes.',
-      'Tabla de Clientes compacta: altura de filas reducida un 50% para mayor productividad visual.',
-      'Columna Fecha de Pago limpia mostrando sólo la fecha, con detalles completos en el visor (ícono de ojo).',
-      'Foco automático en la pantalla de desbloqueo al abrir el sistema.'
+      'Versión v1.8.0 instalada y operativa.',
+      'Sistema de Copia de Seguridad de 4 capas: archivo principal local, copia diaria automática con rotación de 14 días, exportación manual segura sin contraseñas y respaldo en la nube.',
+      'Exportación diaria automática a Excel (.csv) configurable desde Ajustes y Exportar Resumen.',
+      'Aviso automático de copia de seguridad (BackupNag) cuando hay cambios locales de 2 o más días sin respaldo externo ni sincronización al día.',
+      'Módulo completo de Notas de Crédito con cálculo de IVA (5%, 10% y Exentas), descuento automático en factura asociada y columna RUC independiente.',
+      'Registro ágil de facturas con selección rápida de destino, buscador combinado por código o RUC y salto directo al número de factura.'
     ],
     htmlUrl: `https://github.com/${repo}/releases`,
     assets: [
@@ -236,7 +232,7 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
 }
 
 // Simulates an update check for testing / demo purposes
-export function simulateNewVersionCheck(simulatedVersion: string = '1.8.0'): UpdateInfo {
+export function simulateNewVersionCheck(simulatedVersion: string = '1.9.0'): UpdateInfo {
   return {
     hasUpdate: isNewerVersion(simulatedVersion, CURRENT_APP_VERSION),
     currentVersion: CURRENT_APP_VERSION,
@@ -244,7 +240,7 @@ export function simulateNewVersionCheck(simulatedVersion: string = '1.8.0'): Upd
     releaseName: `Control de Pagos v${simulatedVersion} - Actualización Disponible`,
     releaseDate: new Date().toISOString(),
     releaseNotes: [
-      '🚀 Próxima versión v1.8.0 en preparación.',
+      `🚀 Próxima versión v${simulatedVersion} en preparación.`,
       '📊 Nuevos filtros avanzados de auditoría y estadísticas.',
       '🔄 Sincronización multi-dispositivo en tiempo real mejorada.',
       '🛠️ Optimización general de rendimiento y menor consumo de memoria.'
