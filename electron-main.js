@@ -256,7 +256,7 @@ function createWindow() {
     height: 800,
     minWidth: 1024,
     minHeight: 700,
-    title: 'Control de Pagos',
+    title: 'Control de Cobranzas',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

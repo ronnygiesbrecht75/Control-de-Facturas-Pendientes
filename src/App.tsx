@@ -1543,7 +1543,7 @@ export default function App() {
                 Comercial Walter
               </h2>
               <p className="text-[10px] font-black tracking-wider text-slate-900 uppercase mt-0.5 font-mono">
-                Control de Pagos
+                Control de Cobranzas
               </p>
             </div>
           </div>
@@ -1821,7 +1821,7 @@ export default function App() {
                 <h1 className="text-xs sm:text-sm font-bold tracking-tight font-display text-slate-900 dark:text-slate-100 truncate">
                   Comercial Walter
                 </h1>
-                <p className="text-[9px] sm:text-[10px] text-slate-500 dark:text-slate-400 font-mono uppercase tracking-wider truncate">Control de Pagos</p>
+                <p className="text-[9px] sm:text-[10px] text-slate-500 dark:text-slate-400 font-mono uppercase tracking-wider truncate">Control de Cobranzas</p>
               </div>
             </div>
 
@@ -1920,7 +1920,7 @@ export default function App() {
                     </div>
                     <div>
                       <h2 className="text-xs font-black font-display text-slate-950">Comercial Walter</h2>
-                      <p className="text-[8px] font-bold text-slate-900 tracking-wider">Control de Pagos</p>
+                      <p className="text-[8px] font-bold text-slate-900 tracking-wider">Control de Cobranzas</p>
                     </div>
                   </div>
                   <button onClick={() => setMobileSidebarOpen(false)} className="p-1 rounded-full bg-[#0f172a]/10 hover:bg-[#0f172a]/20">
@@ -2175,7 +2175,7 @@ export default function App() {
         {/* FOOTER */}
         <footer className="bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 py-4 text-center text-slate-500 dark:text-slate-400 text-xs">
           <p className="font-semibold font-display text-slate-700 dark:text-slate-300">
-            Control de Pagos © 2026. Todos los derechos reservados.
+            Control de Cobranzas © 2026. Todos los derechos reservados.
           </p>
           <p className="text-[10px] text-slate-400 mt-0.5">
             Diseñado para cumplir con los requisitos fiscales y organizativos del mercado Paraguayo.

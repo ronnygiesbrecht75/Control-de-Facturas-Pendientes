@@ -1,6 +1,6 @@
 {
   "appId": "com.comercialwalter.controldepagos",
-  "appName": "Control de Pagos",
+  "appName": "Control de Cobranzas",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

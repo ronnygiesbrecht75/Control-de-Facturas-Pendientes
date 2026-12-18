@@ -443,7 +443,7 @@ export default function InvoiceDetailModal({
           </button>
 
           <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 font-mono">
-            Comercial Walter — Sistema Control de Pagos
+            Comercial Walter — Sistema Control de Cobranzas
           </div>
 
           <button

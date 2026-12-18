@@ -162,7 +162,7 @@ export default function LockScreen({ settings, users = [], onUnlockWithUser }: L
         {/* Card Header */}
         <div className="bg-slate-950/90 p-5 border-b border-amber-500/20 flex items-center justify-between">
           <h1 className="text-2xl font-black font-display tracking-tight text-white drop-shadow">
-            Control de Pagos
+            Control de Cobranzas
           </h1>
           <div className="w-9 h-9 bg-amber-400/20 rounded-full flex items-center justify-center border border-amber-400/40 shrink-0">
             <Lock className="w-4 h-4 text-amber-300" />

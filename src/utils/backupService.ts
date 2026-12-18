@@ -642,7 +642,7 @@ export async function exportManualBackupNow(params: {
     const res = await window.electronAPI.backupSaveManual({
       defaultFilename: filename,
       content: jsonContent,
-      filters: [{ name: 'Copia Control de Pagos (.json)', extensions: ['json'] }]
+      filters: [{ name: 'Copia Control de Cobranzas (.json)', extensions: ['json'] }]
     });
     if (res.saved) {
       const nextState = markExternalBackup(state);
@@ -660,7 +660,7 @@ export async function exportManualBackupNow(params: {
         encoding: Encoding.UTF8
       });
       await Share.share({
-        title: 'Copia de Seguridad - Control de Pagos',
+        title: 'Copia de Seguridad - Control de Cobranzas',
         text: 'Guardar copia de seguridad en Google Drive o en el dispositivo',
         url: savedFile.uri
       });

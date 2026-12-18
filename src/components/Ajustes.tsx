@@ -787,7 +787,7 @@ export default function Ajustes({
                       Activar Bloqueo de Sistema
                     </label>
                     <span className="text-xs text-slate-500">
-                      Pide usuario y contraseña cada vez que abre el portal de Control de Pagos.
+                      Pide usuario y contraseña cada vez que abre el portal de Control de Cobranzas.
                     </span>
                   </div>
                   
@@ -2271,7 +2271,7 @@ export default function Ajustes({
           <div className="text-center py-4 select-none">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold border border-slate-200 dark:border-slate-700">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Control de Pagos — Versión {CURRENT_APP_VERSION}
+              Control de Cobranzas — Versión {CURRENT_APP_VERSION}
             </span>
           </div>
 

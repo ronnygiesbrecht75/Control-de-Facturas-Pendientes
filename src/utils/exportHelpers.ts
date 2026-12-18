@@ -157,7 +157,7 @@ export function createSafeBusinessBackupPayload(
 ) {
   return {
     version: '3.0.0',
-    appName: 'Control de Pagos y Facturas',
+    appName: 'Control de Cobranzas',
     invoices: invoices || [],
     creditNotes: creditNotes || [],
     clients: clients || [],

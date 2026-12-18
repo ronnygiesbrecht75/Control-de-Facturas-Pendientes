@@ -120,7 +120,7 @@ export async function registerBiometrics(
 
         // Prompt user to touch fingerprint sensor to confirm registration
         await NativeBiometric.verifyIdentity({
-          reason: 'Escanee su huella para vincularla a Control de Pagos',
+          reason: 'Escanee su huella para vincularla a Control de Cobranzas',
           title: 'Vincular Huella Dactilar',
           subtitle: 'Comercial Walter',
           description: 'Toque el sensor de huella dactilar de su teléfono para confirmar',
@@ -180,7 +180,7 @@ export async function registerBiometrics(
       const publicKeyCredentialCreationOptions: PublicKeyCredentialCreationOptions = {
         challenge,
         rp: {
-          name: 'Control de Pagos',
+          name: 'Control de Cobranzas',
           id: window.location.hostname || undefined,
         },
         user: {
@@ -316,7 +316,7 @@ export async function authenticateWithBiometrics(
       await NativeBiometric.verifyIdentity({
         reason: 'Escanee su huella dactilar para acceder al sistema',
         title: 'Desbloquear con Huella',
-        subtitle: 'Control de Pagos - Comercial Walter',
+        subtitle: 'Control de Cobranzas - Comercial Walter',
         description: 'Coloque su dedo en el sensor de huellas dactilares',
         negativeButtonText: 'Ingresar con Contraseña',
       });

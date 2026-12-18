@@ -226,7 +226,7 @@ export const uploadSummaryToGoogleDrive = async (
 
   const metadata: any = {
     name: filename,
-    description: description || `Reporte de facturas y pagos generado desde Control de Pagos`,
+    description: description || `Reporte de facturas y pagos generado desde Control de Cobranzas`,
     mimeType: 'text/csv'
   };
 

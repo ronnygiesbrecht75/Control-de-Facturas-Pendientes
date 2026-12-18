@@ -64,7 +64,7 @@ export default function LicenseModal({ onLicenseActivated, initialKey = '' }: Li
           </div>
           <h2 className="text-xl font-black tracking-tight">Activación de Software</h2>
           <p className="text-xs text-amber-100 mt-1 font-medium">
-            Remix Control de Pagos • Licencia de Uso
+            Control de Cobranzas • Licencia de Uso
           </p>
         </div>
 

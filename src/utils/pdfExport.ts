@@ -333,7 +333,7 @@ export async function generateInvoicesPDF(
       doc.setFontSize(7.5);
       doc.setTextColor(148, 163, 184);
       doc.text(
-        `Página ${data.pageNumber} de ${pageCount} — Comercial Walter Control de Pagos`,
+        `Página ${data.pageNumber} de ${pageCount} — Comercial Walter Control de Cobranzas`,
         105,
         290,
         { align: 'center' }
@@ -617,7 +617,7 @@ export async function generateSingleInvoiceReceiptPDF(
   doc.setFontSize(8);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `Documento generado electrónicamente el ${formatDateDMY(systemDate)} — Comercial Walter Control de Pagos`,
+    `Documento generado electrónicamente el ${formatDateDMY(systemDate)} — Comercial Walter Control de Cobranzas`,
     105,
     finalY < 280 ? finalY : 285,
     { align: 'center' }

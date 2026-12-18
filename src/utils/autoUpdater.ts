@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const CURRENT_APP_VERSION = '1.8.0';
+export const CURRENT_APP_VERSION = '1.8.1';
 
 export interface ReleaseAsset {
   name: string;
@@ -203,10 +203,11 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
     hasUpdate: false,
     currentVersion: CURRENT_APP_VERSION,
     latestVersion: CURRENT_APP_VERSION,
-    releaseName: `Control de Pagos v${CURRENT_APP_VERSION} (Al Día)`,
+    releaseName: `Control de Cobranzas v${CURRENT_APP_VERSION} (Al Día)`,
     releaseDate: nowStr,
     releaseNotes: [
-      'Versión v1.8.0 instalada y operativa.',
+      'Versión v1.8.1 instalada y operativa.',
+      'Nuevo nombre oficial: Control de Cobranzas y nuevo icono sin texto ni bordes blancos innecesarios.',
       'Sistema de Copia de Seguridad de 4 capas: archivo principal local, copia diaria automática con rotación de 14 días, exportación manual segura sin contraseñas y respaldo en la nube.',
       'Exportación diaria automática a Excel (.csv) configurable desde Ajustes y Exportar Resumen.',
       'Aviso automático de copia de seguridad (BackupNag) cuando hay cambios locales de 2 o más días sin respaldo externo ni sincronización al día.',
@@ -237,7 +238,7 @@ export function simulateNewVersionCheck(simulatedVersion: string = '1.9.0'): Upd
     hasUpdate: isNewerVersion(simulatedVersion, CURRENT_APP_VERSION),
     currentVersion: CURRENT_APP_VERSION,
     latestVersion: simulatedVersion,
-    releaseName: `Control de Pagos v${simulatedVersion} - Actualización Disponible`,
+    releaseName: `Control de Cobranzas v${simulatedVersion} - Actualización Disponible`,
     releaseDate: new Date().toISOString(),
     releaseNotes: [
       `🚀 Próxima versión v${simulatedVersion} en preparación.`,
