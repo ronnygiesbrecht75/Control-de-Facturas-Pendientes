@@ -33,6 +33,7 @@ import {
   ArrowDown,
   ChevronDown,
   FileText,
+  FileSpreadsheet,
   Printer
 } from 'lucide-react';
 import ConfirmModal from './ConfirmModal';
@@ -178,11 +179,11 @@ const FacturaRow = ({
         {statusBadge}
       </div>
 
-      {/* Fecha de Pago (solo la fecha de pago) */}
+      {/* Fecha de Pago (solo si tiene fecha registrada) */}
       <div className="py-1 px-2 w-[88px] min-w-[88px] shrink-0 text-center font-mono text-[11px] whitespace-nowrap">
-        {inv.paid && (inv.paymentDate || inv.invoiceDate) ? (
+        {inv.paid && inv.paymentDate ? (
           <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-            {formatDateDMY(inv.paymentDate || inv.invoiceDate)}
+            {formatDateDMY(inv.paymentDate)}
           </span>
         ) : (
           <span className="text-slate-400 text-xs">-</span>
@@ -244,6 +245,7 @@ interface FacturaListProps {
   onEditInvoice?: (invoice: Invoice) => void;
   clients?: Client[];
   systemDate: string;
+  onOpenImportExcel?: () => void;
 }
 
 export default function FacturaList({ 
@@ -253,7 +255,8 @@ export default function FacturaList({
   onTogglePaid, 
   onEditInvoice,
   clients = [],
-  systemDate 
+  systemDate,
+  onOpenImportExcel
 }: FacturaListProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | PaymentStatus>('All');
@@ -558,17 +561,31 @@ export default function FacturaList({
               </div>
             </div>
 
-            {/* Botón PDF */}
-            <button
-              type="button"
-              id={`export-pdf-btn-${category}`}
-              onClick={handleExportPDF}
-              title="Descargar o imprimir reporte PDF con la búsqueda/filtros actuales"
-              className="flex items-center gap-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-3 h-3" />
-              <span>Hacer PDF ({sortedInvoices.length})</span>
-            </button>
+            {/* Acciones: Importar Excel + PDF */}
+            <div className="flex items-center gap-1.5">
+              {onOpenImportExcel && (
+                <button
+                  type="button"
+                  id={`import-excel-btn-${category}`}
+                  onClick={onOpenImportExcel}
+                  title="Importar facturas desde un archivo Excel (.xlsx / .csv) sin eliminar las existentes"
+                  className="flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3 h-3" />
+                  <span>Importar Excel</span>
+                </button>
+              )}
+              <button
+                type="button"
+                id={`export-pdf-btn-${category}`}
+                onClick={handleExportPDF}
+                title="Descargar o imprimir reporte PDF con la búsqueda/filtros actuales"
+                className="flex items-center gap-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold rounded-lg shadow-xs transition-all cursor-pointer whitespace-nowrap"
+              >
+                <FileText className="w-3 h-3" />
+                <span>Hacer PDF ({sortedInvoices.length})</span>
+              </button>
+            </div>
           </div>
 
           {/* Fila 2: Buscador por texto & Contador de facturas */}

@@ -74,6 +74,23 @@ export async function syncInvoiceToCloud(invoice: Invoice) {
   }
 }
 
+export async function syncAllInvoicesBatch(invoicesList: Invoice[]) {
+  try {
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < invoicesList.length; i += CHUNK_SIZE) {
+      const chunk = invoicesList.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const inv of chunk) {
+        const docRef = doc(db, 'invoices', inv.id);
+        batch.set(docRef, sanitizeData(inv));
+      }
+      await batch.commit();
+    }
+  } catch (e) {
+    console.error('Failed to batch sync invoices to cloud:', e);
+  }
+}
+
 export async function removeInvoiceFromCloud(id: string) {
   try {
     const docRef = doc(db, 'invoices', id);

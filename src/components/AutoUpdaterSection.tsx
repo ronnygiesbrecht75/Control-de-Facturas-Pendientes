@@ -49,101 +49,66 @@ export default function AutoUpdaterSection({ onNotify }: AutoUpdaterSectionProps
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [customRepo, setCustomRepo] = useState<string>(config.githubRepo);
 
-  // Estado del actualizador de escritorio Electron (In-App)
+  // Estado del actualizador de escritorio Electron (Híbrido: diferencial .blockmap + Plan B directo)
   const isDesktop = isElectronEnv();
-  const [electronStatus, setElectronStatus] = useState<'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error'>('idle');
+  const [electronStatus, setElectronStatus] = useState<'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error'>('idle');
   const [electronPercent, setElectronPercent] = useState<number>(0);
   const [electronSpeed, setElectronSpeed] = useState<string>('');
   const [electronError, setElectronError] = useState<string | null>(null);
 
-  // Escuchar eventos de actualización directa desde Electron IPC
+  // Escuchar eventos de actualización unificados desde window.electronUpdater
   useEffect(() => {
-    if (!window.electronAPI) return;
+    const updater = window.electronUpdater;
+    if (!updater) return;
 
-    const unsubChecking = window.electronAPI.onCheckingForUpdate(() => {
-      setElectronStatus('checking');
-    });
-
-    const unsubAvailable = window.electronAPI.onUpdateAvailable((info) => {
-      setElectronStatus('available');
-      onNotify?.({
-        type: 'info',
-        message: `¡Actualización v${info.version} disponible en el instalador de escritorio!`
-      });
-    });
-
-    const unsubNotAvailable = window.electronAPI.onUpdateNotAvailable(() => {
-      setElectronStatus('idle');
-    });
-
-    const unsubProgress = window.electronAPI.onDownloadProgress((prog) => {
-      setElectronStatus('downloading');
-      setElectronPercent(Math.round(prog.percent));
-      const speedMB = (prog.bytesPerSecond / (1024 * 1024)).toFixed(1);
-      setElectronSpeed(`${speedMB} MB/s`);
-    });
-
-    const unsubDownloaded = window.electronAPI.onUpdateDownloaded((info) => {
-      setElectronStatus('downloaded');
-      setElectronPercent(100);
-      onNotify?.({
-        type: 'success',
-        message: `¡Actualización v${info.version} descargada! Haz clic en "Reiniciar y Actualizar" para aplicarla de inmediato.`
-      });
-    });
-
-    const unsubError = window.electronAPI.onUpdateError((err) => {
-      setElectronStatus('error');
-      setElectronError(err.message);
-      // Solo mostramos notificación global si el usuario estaba activamente intentando descargar
-      setElectronStatus((currentStatus) => {
-        if (currentStatus === 'downloading' || currentStatus === 'checking') {
-          onNotify?.({
-            type: 'error',
-            message: `Actualización automática: ${err.message}`
-          });
+    const unsubscribe = updater.onStatus((payload) => {
+      if (payload.status === 'checking') {
+        setElectronStatus('checking');
+        setElectronError(null);
+      } else if (payload.status === 'available') {
+        setElectronStatus('available');
+        setElectronError(null);
+      } else if (payload.status === 'up-to-date') {
+        setElectronStatus('idle');
+        setElectronError(null);
+      } else if (payload.status === 'downloading') {
+        setElectronStatus('downloading');
+        setElectronPercent(Math.round(payload.percent || 0));
+        if (payload.bytesPerSecond && payload.bytesPerSecond > 0) {
+          if (payload.bytesPerSecond < 1024 * 1024) {
+            setElectronSpeed(`${(payload.bytesPerSecond / 1024).toFixed(0)} KB/s`);
+          } else {
+            setElectronSpeed(`${(payload.bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`);
+          }
+        } else {
+          setElectronSpeed('');
         }
-        return 'error';
-      });
+      } else if (payload.status === 'downloaded') {
+        setElectronStatus('downloaded');
+        setElectronPercent(100);
+        setElectronSpeed('');
+      } else if (payload.status === 'installing') {
+        setElectronStatus('installing');
+      } else if (payload.status === 'error') {
+        setElectronStatus('error');
+        setElectronError(payload.error || 'Error al comprobar o descargar la actualización.');
+      }
     });
 
-    return () => {
-      unsubChecking();
-      unsubAvailable();
-      unsubNotAvailable();
-      unsubProgress();
-      unsubDownloaded();
-      unsubError();
-    };
-  }, [onNotify]);
+    return () => unsubscribe();
+  }, []);
 
   // Iniciar descarga e instalación automática en la app
   const handleStartInAppUpdate = async () => {
-    if (window.electronAPI) {
-      setElectronStatus('checking');
+    if (window.electronUpdater) {
+      setElectronStatus('downloading');
       setElectronPercent(0);
       setElectronError(null);
 
-      try {
-        // En electron-updater es obligatorio consultar las actualizaciones primero
-        const checkRes = await window.electronAPI.checkForUpdates();
-        if (!checkRes.success && checkRes.error) {
-          console.warn('Aviso al comprobar actualización en Electron:', checkRes.error);
-        }
-      } catch (e) {
-        console.warn('Excepción al comprobar en Electron:', e);
-      }
-
-      setElectronStatus('downloading');
-      const res = await window.electronAPI.startDownloadUpdate();
-      if (!res.success) {
+      const res = await window.electronUpdater.downloadUpdate(true);
+      if (!res?.ok && !res?.canceled) {
+        const errorMsg = res?.error || 'No se pudo iniciar la descarga en el instalador.';
         setElectronStatus('error');
-        let errorMsg = res.error || 'No se pudo iniciar la descarga en el instalador.';
-        if (errorMsg.includes('Please check update first')) {
-          errorMsg = 'Debes consultar primero las actualizaciones con el servidor. Haz clic en "Buscar Actualizaciones" o descarga el archivo .exe directamente.';
-        } else if (errorMsg.includes('latest.yml') || errorMsg.includes('404')) {
-          errorMsg = 'La versión publicada en GitHub aún no cuenta con el archivo latest.yml. Puedes descargar el instalador .exe con el botón verde de abajo.';
-        }
         setElectronError(errorMsg);
         onNotify?.({
           type: 'error',
@@ -151,26 +116,18 @@ export default function AutoUpdaterSection({ onNotify }: AutoUpdaterSectionProps
         });
       }
     } else {
-      // Simulación en entorno web
-      setElectronStatus('downloading');
-      setElectronPercent(10);
-      const timer = setInterval(() => {
-        setElectronPercent((prev) => {
-          if (prev >= 100) {
-            clearInterval(timer);
-            setElectronStatus('downloaded');
-            return 100;
-          }
-          return prev + 20;
-        });
-      }, 350);
+      // Descarga directa para navegador web
+      const winUrl = updateResult?.assets?.find(
+        (a) => a.type === 'windows' || a.name.toLowerCase().endsWith('.exe')
+      )?.downloadUrl || `https://github.com/${config.githubRepo}/releases/latest`;
+      handleStartDownload(winUrl, `Control-de-Cobranzas-Setup-${updateResult?.latestVersion || CURRENT_APP_VERSION}.exe`);
     }
   };
 
   // Reiniciar la app para aplicar la actualización
   const handleQuitAndInstall = () => {
-    if (window.electronAPI) {
-      window.electronAPI.quitAndInstall();
+    if (window.electronUpdater) {
+      window.electronUpdater.installUpdate();
     } else {
       window.location.reload();
     }
@@ -179,11 +136,12 @@ export default function AutoUpdaterSection({ onNotify }: AutoUpdaterSectionProps
   const handleCheckUpdates = async (forceSimulate = false) => {
     setIsChecking(true);
     setDownloadProgress(null);
+    setElectronError(null);
     try {
-      // Si estamos en Electron, también sincronizamos la comprobación nativa
-      if (window.electronAPI) {
-        window.electronAPI.checkForUpdates().catch((err) => {
-          console.warn('Verificación en segundo plano de Electron:', err);
+      // Si estamos en Electron y no es simulación, disparamos el motor híbrido (abre el modal si hay nueva versión)
+      if (window.electronUpdater && !forceSimulate) {
+        await window.electronUpdater.checkForUpdates().catch((err) => {
+          console.warn('Verificación de Electron:', err);
         });
       }
 

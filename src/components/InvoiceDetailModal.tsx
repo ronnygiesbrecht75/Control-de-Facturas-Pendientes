@@ -324,7 +324,7 @@ export default function InvoiceDetailModal({
                   <div>
                     <span className="text-slate-500 dark:text-slate-400 text-[11px] block">Fecha del Pago</span>
                     <span className="font-mono font-bold text-slate-900 dark:text-slate-100 text-xs">
-                      {formatDateDMY(invoice.paymentDate || invoice.invoiceDate)}
+                      {invoice.paymentDate ? formatDateDMY(invoice.paymentDate) : '-'}
                     </span>
                   </div>
 

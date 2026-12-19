@@ -20,32 +20,45 @@ declare module '*.svg' {
   export default src;
 }
 
-export interface ElectronDownloadProgress {
-  percent: number;
-  bytesPerSecond: number;
-  transferred: number;
-  total: number;
+export type UpdaterStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up-to-date'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error';
+
+export interface UpdaterStatusPayload {
+  status: UpdaterStatus;
+  version?: string;
+  fileName?: string;
+  percent?: number;
+  transferred?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  releaseNotes?: string;
+  htmlUrl?: string;
+  downloadUrl?: string;
+  autoInstalling?: boolean;
+  error?: string;
 }
 
-export interface ElectronUpdateInfo {
-  version: string;
-  releaseDate?: string;
-  releaseNotes?: string | string[];
+export interface ElectronUpdaterAPI {
+  isElectron: boolean;
+  getVersion: () => Promise<string>;
+  checkForUpdates: () => Promise<{ ok: boolean; updateAvailable?: boolean; version?: string; error?: string; htmlUrl?: string }>;
+  downloadUpdate: (autoInstall?: boolean) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  cancelDownload: () => Promise<{ ok: boolean }>;
+  installUpdate: () => Promise<{ ok: boolean; error?: string }>;
+  openReleases: (url?: string) => Promise<{ ok: boolean; url?: string }>;
+  onStatus: (callback: (payload: UpdaterStatusPayload) => void) => () => void;
 }
 
 export interface ElectronAPI {
   isElectron: boolean;
   platform: string;
-  getAppVersion: () => Promise<string>;
-  checkForUpdates: () => Promise<{ success: boolean; updateInfo?: any; error?: string }>;
-  startDownloadUpdate: () => Promise<{ success: boolean; error?: string }>;
-  quitAndInstall: () => Promise<void>;
-  onCheckingForUpdate: (callback: () => void) => () => void;
-  onUpdateAvailable: (callback: (info: ElectronUpdateInfo) => void) => () => void;
-  onUpdateNotAvailable: (callback: (info: { version?: string }) => void) => () => void;
-  onDownloadProgress: (callback: (progress: ElectronDownloadProgress) => void) => () => void;
-  onUpdateDownloaded: (callback: (info: ElectronUpdateInfo) => void) => () => void;
-  onUpdateError: (callback: (err: { message: string }) => void) => () => void;
   backupGetDefaultPath?: () => Promise<{ mainFilePath: string; defaultBackupsDir: string }>;
   backupChooseDirectory?: (currentPath?: string) => Promise<{ canceled: boolean; path: string }>;
   backupWriteMain?: (jsonContent: string) => Promise<{ success: boolean; filePath?: string; error?: string }>;
@@ -64,8 +77,9 @@ export interface ElectronAPI {
 }
 
 declare global {
+  const __APP_VERSION__: string;
   interface Window {
+    electronUpdater?: ElectronUpdaterAPI;
     electronAPI?: ElectronAPI;
   }
 }
-

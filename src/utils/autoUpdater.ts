@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const CURRENT_APP_VERSION = '1.8.1';
+export const CURRENT_APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.9.0';
 
 export interface ReleaseAsset {
   name: string;
@@ -62,7 +63,10 @@ export function getUpdateConfig(): UpdateConfig {
 export type PlatformType = 'windows' | 'android' | 'other';
 
 export function isElectronEnv(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.electronUpdater?.isElectron || window.electronAPI?.isElectron)
+  );
 }
 
 export function detectCurrentPlatform(): PlatformType {
@@ -206,19 +210,18 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
     releaseName: `Control de Cobranzas v${CURRENT_APP_VERSION} (Al Día)`,
     releaseDate: nowStr,
     releaseNotes: [
-      'Versión v1.8.1 instalada y operativa.',
+      'Versión v1.9.0 instalada y operativa.',
+      'Nuevo sistema híbrido de actualización automática (diferencial .blockmap + Plan B directo .exe + navegador web).',
+      'Importación directa de facturas desde Excel (.xlsx / .csv) sin eliminar las facturas anteriores.',
+      'Soporte de fecha de pago vacía en importación y visualización.',
       'Nuevo nombre oficial: Control de Cobranzas y nuevo icono sin texto ni bordes blancos innecesarios.',
-      'Sistema de Copia de Seguridad de 4 capas: archivo principal local, copia diaria automática con rotación de 14 días, exportación manual segura sin contraseñas y respaldo en la nube.',
-      'Exportación diaria automática a Excel (.csv) configurable desde Ajustes y Exportar Resumen.',
-      'Aviso automático de copia de seguridad (BackupNag) cuando hay cambios locales de 2 o más días sin respaldo externo ni sincronización al día.',
-      'Módulo completo de Notas de Crédito con cálculo de IVA (5%, 10% y Exentas), descuento automático en factura asociada y columna RUC independiente.',
-      'Registro ágil de facturas con selección rápida de destino, buscador combinado por código o RUC y salto directo al número de factura.'
+      'Sistema de Copia de Seguridad de 4 capas y exportación diaria automática a Excel (.csv).'
     ],
     htmlUrl: `https://github.com/${repo}/releases`,
     assets: [
       {
-        name: `Control.de.Pagos.Setup.${CURRENT_APP_VERSION}.exe`,
-        downloadUrl: `https://github.com/${repo}/releases/download/v${CURRENT_APP_VERSION}/Control.de.Pagos.Setup.${CURRENT_APP_VERSION}.exe`,
+        name: `Control-de-Cobranzas-Setup-${CURRENT_APP_VERSION}.exe`,
+        downloadUrl: `https://github.com/${repo}/releases/download/v${CURRENT_APP_VERSION}/Control-de-Cobranzas-Setup-${CURRENT_APP_VERSION}.exe`,
         size: 136360498,
         type: 'windows'
       },
@@ -233,7 +236,7 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
 }
 
 // Simulates an update check for testing / demo purposes
-export function simulateNewVersionCheck(simulatedVersion: string = '1.9.0'): UpdateInfo {
+export function simulateNewVersionCheck(simulatedVersion: string = '2.0.0'): UpdateInfo {
   return {
     hasUpdate: isNewerVersion(simulatedVersion, CURRENT_APP_VERSION),
     currentVersion: CURRENT_APP_VERSION,

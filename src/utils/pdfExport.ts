@@ -562,7 +562,7 @@ export async function generateSingleInvoiceReceiptPDF(
   const paymentRows: any[] = [];
   if (isPaid) {
     paymentRows.push(['Estado de Pago', 'PAGADO Y CONFIRMADO']);
-    paymentRows.push(['Fecha del Pago', formatDateDMY(invoice.paymentDate || invoice.invoiceDate)]);
+    paymentRows.push(['Fecha del Pago', invoice.paymentDate ? formatDateDMY(invoice.paymentDate) : '-']);
     paymentRows.push(['Método de Pago', invoice.paymentMethod || invoice.paymentDetails?.paymentMethod || 'Efectivo']);
     if (invoice.paymentDetails?.bankName) {
       paymentRows.push(['Banco', invoice.paymentDetails.bankName]);

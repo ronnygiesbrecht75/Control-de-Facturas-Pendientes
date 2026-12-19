@@ -117,6 +117,7 @@ interface AjustesProps {
   onRunDailyBackupNow?: () => Promise<{ jsonSaved: boolean; excelSavedCount: number; usedDir: string; usedFallback: boolean }>;
   onExportManualBackup?: () => Promise<{ exported: boolean; filePath?: string }>;
   onRestoreBackupFromSettings?: (payload: { invoices: Invoice[]; creditNotes?: CreditNote[]; clients?: Client[] }) => void | Promise<void>;
+  onOpenImportExcel?: () => void;
 }
 
 export default function Ajustes({
@@ -140,7 +141,8 @@ export default function Ajustes({
   onResetBackupFolder,
   onRunDailyBackupNow,
   onExportManualBackup,
-  onRestoreBackupFromSettings
+  onRestoreBackupFromSettings,
+  onOpenImportExcel
 }: AjustesProps) {
   // Navigation section state
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('visual');
@@ -1344,6 +1346,17 @@ export default function Ajustes({
                               <span>Restaurar copia (.json)</span>
                             </button>
                           </>
+                        )}
+                        {onOpenImportExcel && (
+                          <button
+                            type="button"
+                            id="btn-open-import-excel-settings"
+                            onClick={onOpenImportExcel}
+                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>Importar Excel (.xlsx)</span>
+                          </button>
                         )}
                       </div>
                     </div>

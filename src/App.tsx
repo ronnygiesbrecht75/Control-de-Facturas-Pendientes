@@ -33,7 +33,8 @@ import { formatRuc } from './utils/rucService';
 
 import { 
   subscribeInvoices, 
-  syncInvoiceToCloud, 
+  syncInvoiceToCloud,
+  syncAllInvoicesBatch,
   removeInvoiceFromCloud, 
   removeAllInvoicesFromCloud,
   subscribeCreditNotes,
@@ -75,8 +76,10 @@ import CobroMovilRepartidor from './components/CobroMovilRepartidor';
 import BackupModal from './components/BackupModal';
 import BackupNag from './components/BackupNag';
 import ExportSummaryModal from './components/ExportSummaryModal';
-import UpdateNotificationToast from './components/UpdateNotificationToast';
-import { getUpdateConfig, checkForAppUpdates, UpdateInfo, CURRENT_APP_VERSION } from './utils/autoUpdater';
+import ImportInvoicesModal from './components/ImportInvoicesModal';
+import AppUpdateModal from './components/AppUpdateModal';
+import type { UpdaterStatusPayload } from './vite-env';
+import { getUpdateConfig, isNewerVersion, CURRENT_APP_VERSION } from './utils/autoUpdater';
 import {
   BackupTrackerState,
   loadBackupTrackerState,
@@ -281,6 +284,7 @@ export default function App() {
   // Modal overviews
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [importInvoicesModalOpen, setImportInvoicesModalOpen] = useState(false);
 
   // 4-Layer CR Backup & Auto-Excel State
   const [backupState, setBackupState] = useState<BackupTrackerState>(() => loadBackupTrackerState());
@@ -299,8 +303,23 @@ export default function App() {
   backupStateRef.current = backupState;
   const dailyBackupTimerRef = useRef<number | null>(null);
 
-  // Automatic Updater state
-  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  // Hybrid 3-Path Automatic Updater state
+  const [appVersion, setAppVersion] = useState<string>(CURRENT_APP_VERSION);
+  const [updateState, setUpdateState] = useState<UpdaterStatusPayload>({ status: 'idle' });
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+  const [upToDateNotice, setUpToDateNotice] = useState<string | null>(null);
+  const manualUpdateCheckRef = useRef<boolean>(false);
+  const upToDateTimerRef = useRef<number | null>(null);
+
+  const showUpToDateToast = (message: string) => {
+    setUpToDateNotice(message);
+    if (upToDateTimerRef.current) {
+      window.clearTimeout(upToDateTimerRef.current);
+    }
+    upToDateTimerRef.current = window.setTimeout(() => {
+      setUpToDateNotice(null);
+    }, 4000);
+  };
 
   // Initialize default backup paths & listen to connectivity / periodic nag re-evaluation
   useEffect(() => {
@@ -463,25 +482,149 @@ export default function App() {
     localStorage.setItem('pagos_app_license_data', JSON.stringify(license));
   };
 
-  // Auto-check for updates on app launch if enabled
+  // Single subscription to the Electron hybrid updater + web browser fallback check
   useEffect(() => {
-    const updateConf = getUpdateConfig();
-    if (updateConf.autoCheckOnStartup) {
-      // Run after slight delay to allow smooth initial UI render
-      const timer = setTimeout(() => {
-        checkForAppUpdates()
-          .then((info) => {
-            if (info && info.hasUpdate) {
-              setAvailableUpdate(info);
-            }
-          })
-          .catch((err) => {
-            console.warn('Silent update check skipped:', err);
-          });
-      }, 2500);
-      return () => clearTimeout(timer);
+    const updater = window.electronUpdater;
+
+    if (updater) {
+      updater.getVersion().then((v) => {
+        if (v) setAppVersion(v);
+      }).catch(() => {});
+
+      const unsubscribe = updater.onStatus((payload) => {
+        setUpdateState(payload);
+        if (payload.status === 'available' || payload.status === 'downloaded' || payload.status === 'installing') {
+          manualUpdateCheckRef.current = false;
+          setShowUpdateModal(true);
+        } else if (payload.status === 'error' && manualUpdateCheckRef.current) {
+          manualUpdateCheckRef.current = false;
+          setShowUpdateModal(true);
+        } else if (payload.status === 'up-to-date' && manualUpdateCheckRef.current) {
+          manualUpdateCheckRef.current = false;
+          showUpToDateToast(`Ya tienes la última versión instalada (v${payload.version || appVersion}).`);
+        }
+      });
+
+      return () => {
+        unsubscribe();
+        if (upToDateTimerRef.current) window.clearTimeout(upToDateTimerRef.current);
+      };
     }
+
+    // Web browser fallback (Path C): query public GitHub Releases API silently on startup if enabled
+    const updateConf = getUpdateConfig();
+    if (!updateConf.autoCheckOnStartup) return;
+
+    const repo = updateConf.githubRepo || 'ronnygiesbrecht75/Control-de-Facturas-Pendientes';
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const latestVersion = String(data?.tag_name || data?.name || '').replace(/^v/i, '').trim();
+        if (!latestVersion || !isNewerVersion(latestVersion, CURRENT_APP_VERSION)) return;
+
+        const assets = Array.isArray(data?.assets) ? data.assets : [];
+        const exeAsset = assets.find((a: any) => String(a?.name || '').toLowerCase().endsWith('.exe'));
+        setUpdateState({
+          status: 'available',
+          version: latestVersion,
+          fileName: exeAsset?.name || `Control-de-Cobranzas-Setup-${latestVersion}.exe`,
+          total: Number(exeAsset?.size) || 0,
+          releaseNotes: String(data?.body || '').trim(),
+          htmlUrl: data?.html_url || `https://github.com/${repo}/releases`,
+          downloadUrl: exeAsset?.browser_download_url || data?.html_url,
+        });
+        setShowUpdateModal(true);
+      } catch (err) {
+        console.warn('Silent web update check skipped:', err);
+      }
+    }, 3000);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (upToDateTimerRef.current) window.clearTimeout(upToDateTimerRef.current);
+    };
   }, []);
+
+  const handleCheckForUpdates = async () => {
+    manualUpdateCheckRef.current = true;
+    setUpdateState({ status: 'checking' });
+
+    if (window.electronUpdater) {
+      await window.electronUpdater.checkForUpdates();
+      return;
+    }
+
+    const updateConf = getUpdateConfig();
+    const repo = updateConf.githubRepo || 'ronnygiesbrecht75/Control-de-Facturas-Pendientes';
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) {
+        throw new Error(`No se pudo consultar GitHub Releases (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      const latestVersion = String(data?.tag_name || data?.name || '').replace(/^v/i, '').trim();
+      if (latestVersion && isNewerVersion(latestVersion, appVersion)) {
+        const assets = Array.isArray(data?.assets) ? data.assets : [];
+        const exeAsset = assets.find((a: any) => String(a?.name || '').toLowerCase().endsWith('.exe'));
+        manualUpdateCheckRef.current = false;
+        setUpdateState({
+          status: 'available',
+          version: latestVersion,
+          fileName: exeAsset?.name || `Control-de-Cobranzas-Setup-${latestVersion}.exe`,
+          total: Number(exeAsset?.size) || 0,
+          releaseNotes: String(data?.body || '').trim(),
+          htmlUrl: data?.html_url || `https://github.com/${repo}/releases`,
+          downloadUrl: exeAsset?.browser_download_url || data?.html_url,
+        });
+        setShowUpdateModal(true);
+      } else {
+        manualUpdateCheckRef.current = false;
+        setUpdateState({ status: 'up-to-date', version: appVersion });
+        showUpToDateToast(`Ya tienes la última versión instalada (v${appVersion}).`);
+      }
+    } catch (err: any) {
+      manualUpdateCheckRef.current = false;
+      setUpdateState({
+        status: 'error',
+        error: err?.message || 'Error al comprobar actualizaciones en GitHub.',
+        htmlUrl: `https://github.com/${repo}/releases`,
+      });
+      setShowUpdateModal(true);
+    }
+  };
+
+  const handleDownloadUpdate = () => {
+    if (window.electronUpdater) {
+      window.electronUpdater.downloadUpdate(true);
+    }
+  };
+
+  const handleCancelDownload = () => {
+    if (window.electronUpdater) {
+      window.electronUpdater.cancelDownload();
+    }
+  };
+
+  const handleInstallUpdate = () => {
+    if (window.electronUpdater) {
+      window.electronUpdater.installUpdate();
+    }
+  };
+
+  const handleOpenReleases = (url?: string) => {
+    const fallbackUrl = 'https://github.com/ronnygiesbrecht75/Control-de-Facturas-Pendientes/releases';
+    if (window.electronUpdater) {
+      window.electronUpdater.openReleases(url || fallbackUrl);
+    } else {
+      window.open(url || fallbackUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   // Sync state changes with local storage
   useEffect(() => {
@@ -1431,6 +1574,30 @@ export default function App() {
     setBackupState((prev) => markExternalBackup(prev));
   };
 
+  // Append-only Excel import: keeps all existing invoices & clients intact, adds only new ones
+  const handleImportInvoicesBatch = async (newInvoices: Invoice[], newClients: Client[]) => {
+    const nextInvoices = [...newInvoices, ...invoicesRef.current];
+    setInvoices(nextInvoices);
+    localStorage.setItem('pagos_app_invoices', JSON.stringify(nextInvoices));
+
+    let nextClients = clientsRef.current;
+    if (newClients.length > 0) {
+      localStorage.removeItem('pagos_app_clients_cleared');
+      nextClients = [...clientsRef.current, ...newClients].sort(
+        (a, b) => (Number(a.code) || 0) - (Number(b.code) || 0)
+      );
+      setClients(nextClients);
+      localStorage.setItem('pagos_app_clients', JSON.stringify(nextClients));
+    }
+
+    triggerSave(nextInvoices, creditNotesRef.current, nextClients);
+
+    await Promise.all([
+      newInvoices.length > 0 ? syncAllInvoicesBatch(newInvoices) : Promise.resolve(),
+      newClients.length > 0 ? syncAllClientsBatch(newClients) : Promise.resolve()
+    ]);
+  };
+
   // Safe Restore: replaces current data, uploads restored items, and removes cloud items no longer in the backup
   const handleRestoreBackupFull = async (payload: {
     invoices: Invoice[];
@@ -1752,7 +1919,7 @@ export default function App() {
                     <Settings2 className="w-4 h-4" />
                     <span>Ajustes</span>
                   </div>
-                  {availableUpdate?.hasUpdate && (
+                  {(updateState.status === 'available' || updateState.status === 'downloaded') && (
                     <span className="flex h-2 w-2 relative">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
@@ -1783,7 +1950,7 @@ export default function App() {
 
           <div className="text-center select-none">
             <div className="text-[10px] font-black tracking-wider text-amber-950 bg-amber-400/40 py-0.5 px-2.5 rounded-full inline-block">
-              Versión {CURRENT_APP_VERSION}
+              Versión {appVersion}
             </div>
           </div>
 
@@ -2082,6 +2249,7 @@ export default function App() {
                 onEditInvoice={handleEditInvoice}
                 clients={clients}
                 systemDate={systemDate}
+                onOpenImportExcel={() => setImportInvoicesModalOpen(true)}
               />
             )}
 
@@ -2094,6 +2262,7 @@ export default function App() {
                 onEditInvoice={handleEditInvoice}
                 clients={clients}
                 systemDate={systemDate}
+                onOpenImportExcel={() => setImportInvoicesModalOpen(true)}
               />
             )}
 
@@ -2106,6 +2275,7 @@ export default function App() {
                 onEditInvoice={handleEditInvoice}
                 clients={clients}
                 systemDate={systemDate}
+                onOpenImportExcel={() => setImportInvoicesModalOpen(true)}
               />
             )}
 
@@ -2159,6 +2329,7 @@ export default function App() {
                 onRunDailyBackupNow={handleRunDailyBackupNow}
                 onExportManualBackup={handleExportManualBackup}
                 onRestoreBackupFromSettings={handleRestoreBackupFull}
+                onOpenImportExcel={() => setImportInvoicesModalOpen(true)}
                 onDeactivateLicense={() => {
                   localStorage.removeItem('pagos_app_license_key');
                   localStorage.removeItem('pagos_app_license_verified');
@@ -2212,13 +2383,35 @@ export default function App() {
         onMarkDriveBackupDone={handleMarkDriveBackupDone}
       />
 
-      {/* Floating Update Notification Toast */}
-      {availableUpdate && availableUpdate.hasUpdate && (
-        <UpdateNotificationToast
-          updateInfo={availableUpdate}
-          onOpenUpdater={() => setCurrentTab('ajustes')}
-          onDismiss={() => setAvailableUpdate(null)}
-        />
+      {/* --- IMPORT INVOICES FROM EXCEL MODAL (Append-only) --- */}
+      <ImportInvoicesModal
+        isOpen={importInvoicesModalOpen}
+        onClose={() => setImportInvoicesModalOpen(false)}
+        existingInvoices={invoices}
+        existingClients={clients}
+        systemDate={systemDate}
+        onImportInvoices={handleImportInvoicesBatch}
+      />
+
+      {/* Hybrid 3-Path Auto-Update Modal */}
+      <AppUpdateModal
+        isOpen={showUpdateModal}
+        isElectron={Boolean(window.electronUpdater?.isElectron)}
+        currentVersion={appVersion}
+        updateState={updateState}
+        onClose={() => setShowUpdateModal(false)}
+        onDownload={handleDownloadUpdate}
+        onCancel={handleCancelDownload}
+        onInstall={handleInstallUpdate}
+        onOpenReleases={handleOpenReleases}
+        onRetry={handleCheckForUpdates}
+      />
+
+      {/* Non-blocking notice when manual check confirms app is up-to-date */}
+      {upToDateNotice && (
+        <div className="fixed bottom-4 right-4 z-[95] px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-lg border border-emerald-500/40">
+          {upToDateNotice}
+        </div>
       )}
 
     </div>

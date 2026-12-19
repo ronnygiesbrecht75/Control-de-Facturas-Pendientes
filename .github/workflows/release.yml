@@ -19,33 +19,37 @@ permissions:
 
 jobs:
   build-windows:
-    name: Compilar Instalador Windows (.exe)
+    name: Compilar Instalador Windows (.exe + .blockmap + latest.yml)
     runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
 
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js 20
+      - name: Configurar Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Instalar dependencias
-        run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
-      - name: Compilar aplicación Web
-        run: npm run build
+      - name: Compilar aplicación Web y Electron
+        run: |
+          npm run build
+          npx electron-builder --win --publish never
 
-      - name: Compilar instalador de Windows (Electron)
-        run: npx electron-builder --win --publish never
-
-      - name: Subir artefacto Windows (.exe)
+      - name: Subir artefactos Windows (.exe, .blockmap, latest.yml)
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: dist-electron/*.exe
-          retention-days: 1
+          path: |
+            dist-electron/*.exe
+            dist-electron/*.blockmap
+            dist-electron/latest.yml
+          retention-days: 30
 
   build-android:
     name: Compilar APK Android (.apk)
@@ -139,19 +143,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_version.outputs.tag_name }}
-          name: "Control de Pagos ${{ steps.get_version.outputs.tag_name }}"
+          name: "Control de Cobranzas ${{ steps.get_version.outputs.tag_name }}"
           body: |
-            ### 🚀 Control de Pagos - Versión ${{ steps.get_version.outputs.tag_name }}
+            ### 🚀 Control de Cobranzas - Versión ${{ steps.get_version.outputs.tag_name }}
             
             #### 📦 Archivos descargables adjuntos:
-            * **Windows (.exe):** Instalador para PC / Escritorio.
+            * **Windows (.exe + .blockmap + latest.yml):** Instalador NSIS y actualización diferencial automática para PC / Escritorio.
             * **Android (.apk):** Instalador para teléfono o tablet.
             
             #### ✨ Novedades de la versión:
-            * Asistente de Cobro Repartidor Móvil con dictado por voz y Gemini IA.
-            * Sistema de Actualización Automática integrado.
-            * Control de facturas, cobranzas, cheques al día y cheques diferidos.
-            * Soporte para moneda Guaraníes (PYG) y exportación a PDF y Excel.
+            * Sistema híbrido de actualización automática (diferencial `.blockmap` + respaldo directo `.exe`).
+            * Importación directa de facturas desde Excel (.xlsx / .csv) sin eliminar registros previos.
+            * Sistema de copia de seguridad de 4 capas y exportación diaria automática.
+            * Control de facturas, notas de remisión, notas de crédito, clientes y cobranzas en Guaraníes (PYG).
           files: |
             ./release-assets/*
           draft: false
