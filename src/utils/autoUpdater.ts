@@ -4,7 +4,7 @@
  */
 
 export const CURRENT_APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.9.0';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.9.1';
 
 export interface ReleaseAsset {
   name: string;
@@ -210,8 +210,9 @@ export async function checkForAppUpdates(customRepo?: string): Promise<UpdateInf
     releaseName: `Control de Cobranzas v${CURRENT_APP_VERSION} (Al Día)`,
     releaseDate: nowStr,
     releaseNotes: [
-      'Versión v1.9.0 instalada y operativa.',
-      'Nuevo sistema híbrido de actualización automática (diferencial .blockmap + Plan B directo .exe + navegador web).',
+      'Versión v1.9.1 instalada y operativa.',
+      'Corrección en Registrar Nueva Factura: Monto de Pago ahora copia automáticamente el importe completo de Monto Facturado.',
+      'Sistema híbrido de actualización automática (diferencial .blockmap + Plan B directo .exe + navegador web).',
       'Importación directa de facturas desde Excel (.xlsx / .csv) sin eliminar las facturas anteriores.',
       'Soporte de fecha de pago vacía en importación y visualización.',
       'Nuevo nombre oficial: Control de Cobranzas y nuevo icono sin texto ni bordes blancos innecesarios.',

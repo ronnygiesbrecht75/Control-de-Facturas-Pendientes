@@ -56,6 +56,7 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
   const [paid, setPaid] = useState<boolean>(true);
   const [paidAmount, setPaidAmount] = useState<number>(0);
   const [paymentDate, setPaymentDate] = useState(systemDate);
+  const paidAmountEditedRef = useRef<boolean>(false);
 
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -65,9 +66,9 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     setPaymentDate(systemDate);
   }, [systemDate]);
 
-  // Adjust paid amount when "paid" toggle is enabled
+  // Keep paid amount synced with the full invoice amount unless the user manually edits it
   useEffect(() => {
-    if (paid && paidAmount === 0) {
+    if (paid && !paidAmountEditedRef.current) {
       setPaidAmount(amount);
     }
   }, [paid, amount]);
@@ -301,7 +302,8 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     if (e.key === '1' || e.key.toLowerCase() === 's') {
       e.preventDefault();
       setPaid(true);
-      if (paidAmount === 0 && amount > 0) {
+      if (!paidAmountEditedRef.current || paidAmount === 0) {
+        paidAmountEditedRef.current = false;
         setPaidAmount(amount);
       }
     } else if (e.key === '2' || e.key.toLowerCase() === 'n') {
@@ -313,9 +315,10 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
       if (isCurrentlyPaid) {
         if (!paid) {
           setPaid(true);
-          if (paidAmount === 0 && amount > 0) {
-            setPaidAmount(amount);
-          }
+        }
+        if (!paidAmountEditedRef.current || paidAmount === 0) {
+          paidAmountEditedRef.current = false;
+          setPaidAmount(amount);
         }
         // Si el pago es Sí, pasar primero al cuadro de monto de pago
         setTimeout(() => {
@@ -383,6 +386,7 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
     setAmount(0);
     setTerms(0);
     setPaid(true);
+    paidAmountEditedRef.current = false;
     setPaidAmount(0);
     setNotification({ type: 'success', message: '¡Factura registrada exitosamente!' });
 
@@ -666,7 +670,8 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
                   onChange={(e) => {
                     const isPaid = e.target.value === '1';
                     setPaid(isPaid);
-                    if (isPaid && paidAmount === 0 && amount > 0) {
+                    if (isPaid && (!paidAmountEditedRef.current || paidAmount === 0)) {
+                      paidAmountEditedRef.current = false;
                       setPaidAmount(amount);
                     }
                   }}
@@ -705,6 +710,7 @@ export default function RegistrarFactura({ onAddInvoice, systemDate, clients = [
                   value={paidAmount ? paidAmount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}
                   onChange={(e) => {
                     const raw = e.target.value.replace(/\D/g, '');
+                    paidAmountEditedRef.current = raw.length > 0;
                     setPaidAmount(raw ? parseInt(raw, 10) : 0);
                   }}
                   onKeyDown={(e) => handleKeyDownNext(e, paymentDateInputRef)}

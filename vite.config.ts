@@ -11,7 +11,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     base: isProd ? './' : '/',
     define: {
-      __APP_VERSION__: JSON.stringify(pkg.version || '1.9.0'),
+      __APP_VERSION__: JSON.stringify(pkg.version || '1.9.1'),
     },
     plugins: [react(), tailwindcss()],
     resolve: {
